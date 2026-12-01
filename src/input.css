@@ -343,34 +343,12 @@ dialog[open] .sheet { animation: slideIn var(--dur) var(--ease-out); }
 /* ===== 簽收表列印 ===== */
 #print-area { display: none; }
 
-/* ===== 系統產生的紙本單據（照會辦的空白單排版） ===== */
-@page pform { size: A4 portrait; margin: 10mm 12mm; }
-#print-area.pf-mode { font-family: "Noto Serif TC", "PMingLiU", "MingLiU", "Songti TC", serif; font-size: 11.5pt; line-height: 1.35; color: #000; }
-#print-area .pf { page: pform; break-after: page; page-break-after: always; }
-@media print { html, body { background: #fff !important; } }
+/* ===== 系統產生的紙本單據（SVG 照空白單量好的位置畫，一頁一張 A4） ===== */
+@page pform { size: A4 portrait; margin: 0; }
+#print-area .pf { page: pform; width: 210mm; height: 296.8mm; overflow: hidden; break-after: page; page-break-after: always;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 #print-area .pf:last-child { break-after: auto; page-break-after: auto; }
-#print-area .pf-no { text-align: right; margin: 0 0 1mm; font-size: 10.5pt; padding-right: 22mm; }
-#print-area .pf-title { text-align: center; font-size: 20pt; font-weight: 700; letter-spacing: .12em; margin: 0 0 3mm; }
-#print-area .pf-t { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0 0 5mm; }
-#print-area .pf-t td, #print-area .pf-t th { border: 1px solid #000; padding: 1.8mm 2.2mm; vertical-align: top; font-weight: 400; background: none; }
-#print-area .pf-t th { text-align: center; vertical-align: middle; padding: 1.2mm; }
-#print-area .pf-t b { font-weight: 700; }
-#print-area .pf-items { margin-bottom: 0; }
-#print-area .pf-items tr.row td { height: 12.5mm; word-break: break-all; }
-#print-area .pf-items td.c { text-align: center; vertical-align: middle; font-weight: 700; padding: 0; }
-#print-area .pf-items td.amt { white-space: nowrap; }
-#print-area .pf-items tr.tot td { height: 10mm; vertical-align: middle; }
-#print-area .pf-items td.up { white-space: nowrap; font-size: 10.5pt; }
-#print-area .pf-sign td { width: 25%; height: 19mm; border-top: 0; }
-#print-area .pf-sign2 td { width: 50%; height: 13mm; }
-#print-area .pf-mid { text-align: center; font-weight: 700; margin: 4mm 0 1.5mm; }
-#print-area .pf-office td { height: 8.5mm; vertical-align: middle; }
-#print-area .pf-office tr.s td { height: 11mm; vertical-align: top; }
-#print-area .pf-back { text-align: center; font-size: 14pt; margin: 3mm 0 0; }
-#print-area .pf-tr td { height: 11mm; vertical-align: middle; }
-#print-area .pf-tr .gap { display: inline-block; width: 38mm; }
-#print-area .pf-memo { font-size: 10pt; margin: 0; }
-#print-area .pf-sys { font-size: 8pt; color: #444; margin: 3mm 0 0; font-family: system-ui, sans-serif; }
+#print-area .pf svg { display: block; }
 @media print {
   body > *:not(#print-area) { display: none !important; }
   #print-area { display: block !important; color: #000; font-size: 11pt; }
