@@ -478,6 +478,11 @@ function showView(name, title) {
     if (el) el.hidden = v !== name;
   }
   const admin = name.startsWith('admin-');
+  // 後台資料多，用寬版；前台維持好讀的寬度
+  for (const el of $$('[data-wide]')) {
+    el.classList.toggle('max-w-6xl', !admin);
+    el.classList.toggle('max-w-[1680px]', admin);
+  }
   $('#admin-rail').classList.toggle('lg:block', admin);
   $('#admin-mobile-nav').hidden = !admin;
   renderHeader(name);
@@ -768,7 +773,7 @@ const canCancel = (r) => ['submitted', 'approved', 'returned'].includes(r.status
 async function renderHome() {
   showView('home', '我的報帳');
   const p = S.profile;
-  $('#home-greeting').textContent = `${p.full_name}・${titleOf(p)}`;
+  $('#home-greeting').textContent = `${p.full_name}・${titleOf(p)}・每週日 23:59 截止下週的登記`;
   $('#home-account').textContent = `${p.full_name}（${titleOf(p)}・${ROLE_LABEL[p.role] || p.role}）`;
   $('#home-account-email').textContent = p.email;
   if (!S.mine) $('#home-list').innerHTML = loadingHtml;
@@ -782,67 +787,49 @@ function drawHomeNext() {
   const returned = mine.filter((r) => r.status === 'returned');
   const upcoming = mine.filter((r) => ['submitted', 'approved'].includes(r.status) && r.reimbursement_date >= today)
     .sort((a, b) => (a.reimbursement_date + a.arrival_time).localeCompare(b.reimbursement_date + b.arrival_time));
-  const btn = '<a class="btn-primary shrink-0" href="#/new">登記報帳</a>';
+  const next = slotDays({ special: S.profile.can_special, limit: 12 }).find((o) => o.ok);
+  $('#home-new').hidden = !next;
   let html = '';
   if (returned.length) {
-    html += `<div class="notice-error mb-4"><strong>有 ${returned.length} 筆被退件</strong>，請看下面的退件原因，修改後重新送出。</div>`;
+    html += `<div class="notice-error mb-3"><strong>有 ${returned.length} 筆被退件</strong>，請看下面的退件原因，修改後重新送出。</div>`;
   }
   if (upcoming.length) {
     const first = upcoming[0];
     const same = upcoming.filter((r) => r.reimbursement_date === first.reimbursement_date);
     const times = [...new Set(same.map((r) => hhmm(r.arrival_time)))].join('、');
     const payees = [...new Set(same.map((r) => r.payee))].join('、');
-    html += `<div class="flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <p class="text-ink-2">下一次報帳</p>
-        <p class="text-2xl sm:text-3xl font-bold">${fmtDay(first.reimbursement_date)} ${esc(times)}</p>
-        <p class="mt-1">${same.length} 筆・${totalsText(same)}・領錢人 ${esc(payees)}</p>
-      </div>${btn}</div>
-      <details class="mt-4 rounded-xl border border-line bg-canvas px-4 py-3">
-        <summary class="cursor-pointer font-semibold min-h-[32px]">當天要帶的東西</summary>
-        <ul class="mt-2 space-y-1.5">${carryHtml(carryList(same))}</ul>
-      </details>`;
+    html += `<div class="rounded-ctl border border-line bg-white px-4 py-3">
+      <p><span class="text-ink-2">下一次報帳</span>　<strong class="text-lg tabular-nums">${fmtDay(first.reimbursement_date)} ${esc(times)}</strong></p>
+      <p class="text-[15px] text-ink-2 mt-0.5">${same.length} 筆・<span class="tabular-nums">${totalsText(same)}</span>・領錢人 ${esc(payees)}</p>
+      <div class="flex flex-wrap items-center gap-x-5"><button type="button" class="link-btn min-h-[44px]" data-action="print-forms-next">列印報帳單</button>
+      <details class="mt-0"><summary class="cursor-pointer font-semibold min-h-[44px] inline-flex items-center">當天要帶的東西</summary>
+        <ul class="mb-2 grid sm:grid-cols-2 gap-x-6 gap-y-1.5">${carryHtml(carryList(same))}</ul></details></div></div>`;
+    S.nextBatch = same;
   } else {
-    const next = slotDays({ special: S.profile.can_special, limit: 12 }).find((o) => o.ok);
-    html += `<div class="flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <p class="text-xl font-bold">目前沒有要來報帳的單</p>
-        <p class="text-ink-2 mt-1">${next
-          ? `下一個可以登記的報帳日是 <strong class="text-ink">${fmtDay(next.d)}</strong>，${fmtDay(cutoffOf(next.d))} 23:59 截止登記。`
-          : '本學期已經沒有可以登記的報帳日；有急需請直接聯繫財務部。'}</p>
-      </div>${next ? btn : ''}</div>`;
+    html += `<div class="rounded-ctl border border-line bg-white px-4 py-3"><p>目前沒有要來報帳的單。<span class="text-ink-2">${next
+      ? `下一個可以登記的報帳日是 <strong class="text-ink">${fmtDay(next.d)}</strong>，${fmtDay(cutoffOf(next.d))} 23:59 截止登記。`
+      : '本學期已經沒有可以登記的報帳日；有急需請直接聯繫財務部。'}</span></p></div>`;
   }
   $('#home-next').innerHTML = html;
 }
 
-function recordCard(r) {
-  const st = STATUS[r.status] || { label: r.status, hint: '' };
+function recordRow(r) {
   const actions = [];
   if (canEdit(r)) actions.push(`<a class="btn-secondary btn-sm" href="#/edit/${encodeURIComponent(r.id)}">${r.status === 'returned' ? '修改後重新送出' : '修改'}</a>`);
   if (canCancel(r)) actions.push(`<button type="button" class="btn-ghost btn-sm" data-action="cancel-record" data-id="${esc(r.id)}">取消報帳</button>`);
   let note = '';
-  if (r.status === 'returned' && r.review_note) note = `<div class="notice-error mt-3"><strong>退件原因：</strong>${esc(r.review_note)}</div>`;
-  else if (r.review_note && ['submitted', 'approved', 'done'].includes(r.status)) note = `<div class="notice-info mt-3"><strong>財務部備註：</strong>${esc(r.review_note)}</div>`;
-  if (r.status === 'cancelled') note += `<p class="mt-2 text-base text-ink-2">取消原因：${esc(r.cancel_reason || '—')}</p>`;
-  if (r.status === 'void') note += `<p class="mt-2 text-base text-ink-2">作廢原因：${esc(r.void_reason || '—')}</p>`;
-  const actual = r.actual_amount != null && Number(r.actual_amount) !== Number(r.amount)
-    ? `<p class="text-base text-ink-2">實際 ${money(r.actual_amount)}</p>` : '';
-  return `<article class="card p-4 sm:p-5">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div class="min-w-0">
-        <p class="text-base text-ink-2">${fmtDay(r.reimbursement_date)} ${hhmm(r.arrival_time)}・${esc(r.id)}</p>
-        <h3 class="text-lg font-bold break-words">${esc(r.account_name)}</h3>
-        <p class="text-base text-ink-2">${esc(kindLabel(r))}・${esc(r.category_code)}・${esc(r.department)}・領錢人 ${esc(r.payee)}</p>
-      </div>
-      <div class="flex w-full sm:w-auto items-center justify-between gap-3 sm:block sm:text-right">
-        <span class="tag-${esc(r.status)}">${esc(st.label)}</span>
-        <div><p class="sm:mt-1 text-xl font-bold tabular-nums">${money(r.amount)}</p>${actual}</div>
-      </div>
-    </div>
-    ${st.hint && ['submitted', 'approved'].includes(r.status) ? `<p class="mt-2 text-base text-ink-2">${esc(st.hint)}</p>` : ''}
+  if (r.status === 'returned' && r.review_note) note = `<p class="mt-1.5 text-[15px] text-red-900"><strong>退件原因：</strong>${esc(r.review_note)}</p>`;
+  else if (r.review_note && ['submitted', 'approved', 'done'].includes(r.status)) note = `<p class="mt-1.5 text-[15px]"><strong>財務部備註：</strong>${esc(r.review_note)}</p>`;
+  if (r.status === 'cancelled') note += `<p class="mt-1 text-[15px] text-ink-2">取消原因：${esc(r.cancel_reason || '—')}</p>`;
+  if (r.status === 'void') note += `<p class="mt-1 text-[15px] text-ink-2">作廢原因：${esc(r.void_reason || '—')}</p>`;
+  const actual = r.actual_amount != null && Number(r.actual_amount) !== Number(r.amount) ? `<span class="block text-[14px] font-normal text-ink-2">實際 ${money(r.actual_amount)}</span>` : '';
+  return `<div class="px-4 py-3${r.status === 'returned' ? ' bg-red-50/60' : ''}">
+    <div class="ls-line"><span class="font-semibold min-w-0 break-words">${esc(r.account_name)}</span><span class="font-semibold tabular-nums text-right whitespace-nowrap">${money(r.amount)}${actual}</span></div>
+    <div class="ls-line text-[15px] mt-0.5"><span class="text-ink-2 min-w-0 tabular-nums">${hhmm(r.arrival_time)}・${esc(r.id)}・${esc(kindLabel(r))}・${esc(r.category_code)}・領錢人 ${esc(r.payee)}</span>
+      <span class="st st-${esc(r.status)}">${esc(STATUS[r.status]?.label || r.status)}</span></div>
     ${note}
-    ${actions.length ? `<div class="mt-3 flex flex-wrap gap-2">${actions.join('')}</div>` : ''}
-  </article>`;
+    ${actions.length ? `<div class="mt-2 flex flex-wrap gap-2">${actions.join('')}</div>` : ''}
+  </div>`;
 }
 
 function drawHome() {
@@ -854,13 +841,21 @@ function drawHome() {
   list.setAttribute('role', 'tabpanel');
   list.setAttribute('aria-labelledby', `home-tab-${S.homeTab}`);
   const tab = HOME_TABS.find((t) => t.key === S.homeTab);
-  let rows = mine.filter(tab.match);
-  if (S.homeTab === 'active') {
-    rows = rows.sort((a, b) => (a.status === 'returned' ? 0 : 1) - (b.status === 'returned' ? 0 : 1)
-      || (a.reimbursement_date + a.arrival_time).localeCompare(b.reimbursement_date + b.arrival_time));
+  const rows = mine.filter(tab.match);
+  if (!rows.length) { list.innerHTML = emptyHtml(S.homeTab === 'active' ? '沒有進行中的報帳。' : '這裡還沒有紀錄。'); return; }
+  const asc = S.homeTab === 'active';
+  const byDay = (a, b) => (asc ? 1 : -1) * a.reimbursement_date.localeCompare(b.reimbursement_date) || a.arrival_time.localeCompare(b.arrival_time) || a.id.localeCompare(b.id);
+  // 退件的放最上面一組，其他依報帳日分組
+  const groups = [];
+  const ret = rows.filter((r) => r.status === 'returned').sort(byDay);
+  if (asc && ret.length) groups.push({ label: '要修改', items: ret });
+  for (const r of rows.filter((x) => !(asc && x.status === 'returned')).sort(byDay)) {
+    const last = groups[groups.length - 1];
+    if (last && last.d === r.reimbursement_date) last.items.push(r);
+    else groups.push({ d: r.reimbursement_date, label: fmtDay(r.reimbursement_date, true), items: [r] });
   }
-  list.innerHTML = rows.length ? rows.map(recordCard).join('')
-    : emptyHtml(S.homeTab === 'active' ? '沒有進行中的報帳。' : '這裡還沒有紀錄。');
+  list.innerHTML = `<div class="ls">${groups.map((g) => `<div class="ls-grp"><span>${esc(g.label)}・${g.items.length} 筆</span><span class="tabular-nums">${totalsText(g.items)}</span></div>${
+    g.items.map(recordRow).join('')}`).join('')}</div>`;
 }
 
 async function cancelRecord(id) {
@@ -893,7 +888,16 @@ async function cancelRecord(id) {
 /* ---------------- 登記／修改報帳 ---------------- */
 
 const F = { editing: null, date: '', time: '', payee: '', department: '', note: '', items: [], seq: 0, days: [] };
-const newItem = (over = {}) => ({ uid: ++F.seq, kind: '', channel: '', bdept: '', budgetId: '', manual: false, code: '', name: '', amount: '', ...over });
+const newItem = (over = {}) => ({ uid: ++F.seq, kind: '', channel: '', bdept: '', showDept: false, budgetId: '', manual: false, code: '', name: '', amount: '', ...over });
+// 類型和「錢怎麼交回」合成一個選單
+const KIND_OPTS = [
+  { v: 'reimburse', label: '事後報帳', kind: 'reimburse', channel: '', desc: '自己先付了，帶發票或收據來領錢' },
+  { v: 'advance', label: '預先支用', kind: 'advance', channel: '', desc: '活動前先領錢，用完再補單據' },
+  { v: 'transfer', label: '匯款申請', kind: 'transfer', channel: '', desc: '請財務部直接匯款給廠商' },
+  { v: 'income-cash', label: '報收入（現金）', kind: 'income', channel: 'cash', desc: '收到的現金帶來交回學生會' },
+  { v: 'income-transfer', label: '報收入（匯款）', kind: 'income', channel: 'transfer', desc: '收到的錢匯進學生會帳戶' },
+];
+const kindVal = (it) => (it.kind === 'income' ? (it.channel ? `income-${it.channel}` : '') : it.kind);
 const hasBudget = () => Boolean(S.budget && S.budget.length);
 const isManual = (it) => it.manual || !hasBudget();
 function itemName(it) {
@@ -945,6 +949,7 @@ async function renderForm(editId) {
   $('#f-department').innerHTML = DEPARTMENTS.map((d) => `<option ${d === F.department ? 'selected' : ''}>${esc(d)}</option>`).join('');
   $('#f-note').value = '';
   F.days = slotDays({ special: S.profile.can_special, limit: 10 });
+  $('#kind-help').innerHTML = KIND_OPTS.map((k) => `<dt class="font-semibold text-ink">${k.label}</dt><dd>${k.desc}</dd>`).join('');
   S.dirty = false;
   clearErrors($('#form-record'));
   drawDates();
@@ -957,16 +962,20 @@ function drawDates() {
   if (F.date && !F.days.some((o) => o.d === F.date && o.ok)) { F.date = ''; F.time = ''; }
   const box = $('#date-options');
   if (!F.days.length) {
-    box.innerHTML = '<p class="notice-warn col-span-full">本學期已經沒有可以登記的報帳日了；有急需請直接聯繫財務部。</p>';
+    box.innerHTML = '<p class="notice-warn w-full">本學期已經沒有可以登記的報帳日了；有急需請直接聯繫財務部。</p>';
+    $('#date-hint').textContent = '';
     return;
   }
-  box.innerHTML = F.days.map((o) => `<label class="option-card">
-      <input type="radio" class="sr-only" name="f-date" id="f-date-${o.d}" value="${o.d}" ${o.d === F.date ? 'checked' : ''} ${o.ok ? '' : 'disabled'}>
-      <span class="text-lg font-bold">${fmtDay(o.d)}</span>
-      <span class="text-[14px] text-ink-2">${o.type === 'regular' ? '一般報帳' : '例會授權'}・${hhmm(o.win[0])}–${hhmm(o.win[1])}</span>
-      <span class="text-[14px] ${o.ok ? 'text-ink-2' : 'text-red-800 font-semibold'}">${
-        o.paused ? `暫停：${esc(o.paused)}` : o.closed ? '已截止登記' : `${fmtDay(cutoffOf(o.d))} 23:59 截止`}</span>
-    </label>`).join('');
+  box.innerHTML = F.days.map((o) => `<label class="chip"${o.ok ? '' : ` title="${esc(o.paused ? `暫停：${o.paused}` : '已截止登記')}"`}>
+      <input type="radio" class="sr-only" name="f-date" id="f-date-${o.d}" value="${o.d}" ${o.d === F.date ? 'checked' : ''} ${o.ok ? '' : 'disabled'}>${fmtDay(o.d)}${o.type === 'regular' ? '' : '・例會授權'}</label>`).join('');
+  drawDateHint();
+}
+function drawDateHint() {
+  const o = F.days.find((x) => x.d === F.date);
+  const off = F.days.filter((x) => !x.ok).map((x) => `${fmtDay(x.d)}${x.paused ? `暫停（${x.paused}）` : '已截止'}`);
+  $('#date-hint').textContent = o
+    ? `${o.type === 'regular' ? '一般報帳' : '例會授權報帳'} ${hhmm(o.win[0])}–${hhmm(o.win[1])}・${fmtDay(cutoffOf(o.d))} 23:59 截止登記`
+    : `每週日 23:59 截止下週的登記。${off.length ? `${off.join('、')}。` : ''}`;
 }
 
 function drawTimes() {
@@ -981,18 +990,10 @@ function drawTimes() {
     t === F.time ? 'checked' : ''}>${t}</label>`).join('');
 }
 
-function budgetBox(b) {
-  const total = Number(b.budget_amount) || 0;
-  if (b.is_income) {
-    return `<div class="rounded-xl border border-line bg-canvas px-4 py-3 text-base">預估收入 ${money(total)}・已入帳 ${money(b.used)}・登記中 ${money(b.pending)}</div>`;
-  }
+function budgetLine(b) {
+  if (b.is_income) return `${esc(b.name)}・${esc(b.category_code)}・預估收入 ${money(b.budget_amount)}・已入帳 ${money(b.used)}`;
   const rem = remainingFor(b);
-  const pct = total > 0 ? Math.max(0, Math.min(100, Math.round(((total - rem) / total) * 100))) : 100;
-  return `<div class="rounded-xl border border-line bg-canvas px-4 py-3 text-base space-y-2">
-    <div class="flex flex-wrap justify-between gap-2"><span>預算 ${money(total)}</span><span>剩 <strong class="${rem < 0 ? 'text-red-800' : 'text-ink'}">${money(rem)}</strong></span></div>
-    <div class="progress" role="progressbar" aria-label="預算已用比例" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
-    <p class="text-ink-2">已核銷 ${money(b.used)}・審核中 ${money(b.pending)}</p>
-  </div>`;
+  return `${esc(b.name)}・${esc(b.category_code)}・預算 ${money(b.budget_amount)}・剩 <strong class="${rem < 0 ? 'text-red-800' : 'text-ink'}">${money(rem)}</strong>`;
 }
 
 function overWarn(it) {
@@ -1002,7 +1003,20 @@ function overWarn(it) {
   if (!b || b.is_income || !amt) return '';
   const rem = remainingFor(b);
   if (amt <= rem) return '';
-  return `<p class="notice-warn mt-2">超過剩餘預算 ${money(amt - rem)}，還是可以送出，會計單位會再確認。</p>`;
+  return `<p class="font-semibold" style="color:#92400e">超過剩餘預算 ${money(amt - rem)}，還是可以送出，會計單位會再確認。</p>`;
+}
+
+// 預算科目依「科」分組（代碼前三格），名稱「科｜目」只顯示「目」
+function budgetGroups(list) {
+  const out = [];
+  for (const x of list) {
+    const key = x.category_code.split('-').slice(0, 3).join('-');
+    const [ke, mu] = x.name.includes('｜') ? x.name.split('｜') : [x.is_income ? '收入' : '其他', x.name];
+    let g = out.find((y) => y.key === key && y.label === ke);
+    if (!g) out.push(g = { key, label: ke, items: [] });
+    g.items.push({ x, short: mu });
+  }
+  return out;
 }
 
 function itemHtml(it, i) {
@@ -1011,56 +1025,57 @@ function itemHtml(it, i) {
   const income = it.kind === 'income';
   const manual = isManual(it);
   const b = !manual ? budgetById(it.budgetId) : null;
-  const list = (S.budget || []).filter((x) => x.department === it.bdept && (!it.kind || x.is_income === income));
-  const budgetPick = hasBudget() ? `
-    <div class="grid sm:grid-cols-[220px_1fr] gap-3">
-      <div><label class="label" for="${p}-bdept">預算屬於</label>
-        <select class="input" id="${p}-bdept" data-f="bdept" autocomplete="off">${budgetDepts().map((d) => `<option value="${esc(d)}" ${d === it.bdept ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
-      <div><label class="label" for="${p}-budget">預算科目</label>
-        <select class="input" id="${p}-budget" data-f="budgetId" autocomplete="off">
-          <option value="">請選擇</option>
-          ${list.map((x) => `<option value="${x.id}" ${!manual && String(x.id) === it.budgetId ? 'selected' : ''}>${esc(x.name)}（${esc(x.category_code)}）${x.is_income ? '' : `・剩 ${money(remainingFor(x))}`}</option>`).join('')}
-          <option value="manual" ${it.manual ? 'selected' : ''}>找不到科目？自己輸入類款代碼</option>
-        </select>
-        ${!list.length && it.kind ? `<p class="hint">這個部門沒有${income ? '收入' : '支出'}科目，換一個部門，或選最後一項自己輸入。</p>` : ''}
-      </div>
-    </div>` : '<p class="notice-info">暫時讀不到預算科目，請直接輸入類款代碼和科目名稱。</p>';
-  const nameField = manual ? `
-    <div class="grid sm:grid-cols-[220px_1fr] gap-3">
-      <div><label class="label" for="${p}-code">類款代碼</label>
-        <input class="input" id="${p}-code" data-f="code" value="${esc(it.code)}" placeholder="例如 3-1-2-4" autocomplete="off" maxlength="12" aria-describedby="${p}-code-hint">
-        <p class="hint" id="${p}-code-hint">四格數字用「-」隔開；收入第 2 格是 R。</p></div>
-      <div><label class="label" for="${p}-name">科目名稱</label>
-        <input class="input" id="${p}-name" data-f="name" value="${esc(it.name)}" maxlength="60" autocomplete="off"></div>
-    </div>` : `
-    <div><label class="label" for="${p}-name">用途說明<span class="optional">選填</span></label>
-      <input class="input" id="${p}-name" data-f="name" value="${esc(it.name)}" maxlength="60" autocomplete="off" aria-describedby="${p}-name-hint">
-      <p class="hint" id="${p}-name-hint">不填就用預算科目名稱。餐費請寫出「餐」字，系統會提醒吃的人到場簽名。</p></div>`;
-  return `<fieldset class="rounded-xl border border-line p-4 sm:p-5 space-y-4" data-uid="${u}" id="${p}">
-    <legend class="px-1 text-lg font-bold">${F.editing ? '報帳內容' : `第 ${i + 1} 筆`}</legend>
-    <fieldset id="${p}-kind">
-      <legend class="label">類型</legend>
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">${KINDS.map((k) => `<label class="option-card">
-        <input type="radio" class="sr-only" name="${p}-kind" id="${p}-kind-${k.key}" value="${k.key}" data-f="kind" ${it.kind === k.key ? 'checked' : ''}>
-        <span class="font-bold">${k.label}</span><span class="text-[14px] text-ink-2 leading-snug">${k.desc}</span></label>`).join('')}
-      </div>
-    </fieldset>
-    ${income ? `<fieldset id="${p}-channel"><legend class="label">錢怎麼交回</legend>
-      <div class="flex flex-wrap gap-2">
-        <label class="chip"><input type="radio" class="sr-only" name="${p}-channel" id="${p}-channel-cash" value="cash" data-f="channel" ${it.channel === 'cash' ? 'checked' : ''}>現金</label>
-        <label class="chip"><input type="radio" class="sr-only" name="${p}-channel" id="${p}-channel-transfer" value="transfer" data-f="channel" ${it.channel === 'transfer' ? 'checked' : ''}>匯款</label>
-      </div></fieldset>` : ''}
-    ${budgetPick}
-    ${b ? budgetBox(b) : ''}
-    ${nameField}
-    <div class="max-w-xs" data-wrap>
-      <label class="label" for="${p}-amount">金額（元）</label>
-      <div class="relative"><span class="absolute left-4 top-1/2 -translate-y-1/2 text-ink-2" aria-hidden="true">NT$</span>
-        <input class="input pl-14 tabular-nums" id="${p}-amount" data-f="amount" value="${esc(it.amount)}" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="${p}-amount-warn"></div>
-      <div id="${p}-amount-warn" aria-live="polite">${overWarn(it)}</div>
-    </div>
-    ${F.items.length > 1 ? `<div class="flex justify-end"><button type="button" class="btn-ghost btn-sm text-red-800" data-action="remove-item" data-uid="${u}">刪除第 ${i + 1} 筆</button></div>` : ''}
-  </fieldset>`;
+  const own = defaultBDept(F.department);
+  const lab = (f, t, extra = '') => `<label class="label it-lab" for="${p}-${f}">${t}${extra}</label>`;
+  const kindSel = `<div class="it-kind">${lab('kind', '類型')}
+    <select class="input" id="${p}-kind" data-f="kindsel" autocomplete="off"><option value="">請選擇</option>${
+      KIND_OPTS.map((k) => `<option value="${k.v}" ${kindVal(it) === k.v ? 'selected' : ''}>${k.label}</option>`).join('')}</select></div>`;
+  let budgetCell;
+  if (hasBudget()) {
+    const list = (S.budget || []).filter((x) => x.department === it.bdept && (!it.kind || x.is_income === income));
+    const groups = budgetGroups(list);
+    budgetCell = `<div class="it-budget">${lab('budget', '預算科目')}
+      <select class="input" id="${p}-budget" data-f="budgetId" autocomplete="off">
+        <option value="">${list.length ? '請選擇' : `${esc(it.bdept)}沒有${it.kind ? (income ? '收入' : '支出') : ''}科目`}</option>
+        ${groups.map((g) => `<optgroup label="${esc(g.label)}">${g.items.map(({ x, short }) => `<option value="${x.id}" ${!manual && String(x.id) === it.budgetId ? 'selected' : ''}>${
+          esc(short)}（${esc(x.category_code)}）${x.is_income ? '' : `・剩 ${money(remainingFor(x))}`}</option>`).join('')}</optgroup>`).join('')}
+        <option disabled>──────────</option>
+        ${it.bdept === own && !it.showDept ? '<option value="other">用其他部門的預算…</option>' : `<option value="own">改回 ${esc(own)} 的預算</option>`}
+        <option value="manual" ${it.manual ? 'selected' : ''}>找不到科目？自己輸入代碼</option>
+      </select></div>`;
+  } else {
+    budgetCell = `<div class="it-budget">${lab('code', '類款代碼')}
+      <input class="input tabular-nums" id="${p}-code" data-f="code" value="${esc(it.code)}" placeholder="例如 3-1-2-4" autocomplete="off" maxlength="12"></div>`;
+  }
+  const nameCell = `<div class="it-name">${manual ? lab('name', '科目名稱') : lab('name', '用途說明', '<span class="optional">選填</span>')}
+    <input class="input" id="${p}-name" data-f="name" value="${esc(it.name)}" maxlength="60" autocomplete="off" placeholder="${manual ? '' : '不填就用科目名稱'}" aria-describedby="${p}-sub"></div>`;
+  const amountCell = `<div class="it-amount">${lab('amount', '金額（元）')}
+    <input class="input tabular-nums text-right" id="${p}-amount" data-f="amount" value="${esc(it.amount)}" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="0" aria-describedby="${p}-amount-warn"></div>`;
+  // 下面一行：說明、預算餘額、其他部門、自己輸入代碼
+  const sub = [];
+  const ko = KIND_OPTS.find((k) => k.v === kindVal(it));
+  if (ko) sub.push(`<span>${ko.label}：${ko.desc}</span>`);
+  if (b) sub.push(`<span>${budgetLine(b)}</span>`);
+  let extra = '';
+  if (hasBudget() && (it.showDept || it.bdept !== own)) {
+    extra += `<div class="flex flex-wrap items-center gap-2"><label class="text-ink font-semibold" for="${p}-bdept">預算屬於</label>
+      <select class="input w-auto min-w-[10rem]" id="${p}-bdept" data-f="bdept" autocomplete="off">${budgetDepts().map((d) => `<option value="${esc(d)}" ${d === it.bdept ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>`;
+  }
+  if (manual && hasBudget()) {
+    extra += `<div class="flex flex-wrap items-center gap-2"><label class="text-ink font-semibold" for="${p}-code">類款代碼</label>
+      <input class="input w-40 tabular-nums" id="${p}-code" data-f="code" value="${esc(it.code)}" placeholder="例如 3-1-2-4" autocomplete="off" maxlength="12">
+      <span>四格用「-」隔開；收入第 2 格是 R</span></div>`;
+  }
+  const subHtml = `${sub.length ? `<p>${sub.join('<span aria-hidden="true">　</span>')}</p>` : ''}${extra}${
+    !manual ? '' : ''}<div id="${p}-amount-warn" aria-live="polite">${overWarn(it)}</div>`;
+  const del = F.items.length > 1
+    ? `<button type="button" class="icon-btn text-red-800" data-action="remove-item" data-uid="${u}" aria-label="刪除第 ${i + 1} 筆">✕</button>` : '';
+  return `<div class="it" data-uid="${u}" id="${p}" role="group" aria-labelledby="${p}-n">
+    <div class="it-n" id="${p}-n"><span class="lg:hidden">${F.editing ? '報帳內容' : `第 ${i + 1} 筆`}</span><span class="hidden lg:inline" aria-hidden="true">${i + 1}</span></div>
+    ${kindSel}${budgetCell}${nameCell}${amountCell}
+    <div class="it-x">${del}</div>
+    <div class="it-sub" id="${p}-sub">${subHtml}</div>
+  </div>`;
 }
 
 function drawItems() {
@@ -1073,22 +1088,16 @@ function drawItems() {
 
 function drawSummary() {
   const items = F.items.map((it) => ({ kind: it.kind, name: itemName(it), amount: parseAmount(it.amount) }));
-  const n = items.length;
-  $('#form-total').textContent = `共 ${n} 筆・${totalsText(items)}`;
-  $('#form-summary').innerHTML = `<dl class="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5">
-      <dt class="text-ink-2">時間</dt><dd>${F.date ? `${fmtDay(F.date)} ${F.time || '<span class="text-red-800">還沒選時間</span>'}` : '<span class="text-red-800">還沒選報帳日</span>'}</dd>
-      <dt class="text-ink-2">領錢人</dt><dd>${esc(clean(F.payee)) || '—'}</dd>
-      <dt class="text-ink-2">部門別</dt><dd>${esc(F.department)}</dd>
-    </dl>
-    <ul class="mt-3 divide-y divide-line border-y border-line">${items.map((x, i) => `<li class="flex justify-between gap-3 py-2.5">
-      <span>${i + 1}. ${esc(KIND_NAME[x.kind] || '未選類型')}・${esc(x.name || '未選科目')}</span>
-      <span class="tabular-nums font-semibold whitespace-nowrap">${x.amount ? money(x.amount) : '—'}</span></li>`).join('')}</ul>`;
+  const total = totalsText(items);
+  $('#items-total').textContent = `合計 ${total}`;
+  const when = F.date ? `${fmtDay(F.date)}${F.time ? ` ${F.time}` : ''}・` : '';
+  $('#form-total').textContent = `${when}${items.length} 筆・${total}`;
   $('#form-carry').innerHTML = carryHtml(carryList(items));
 }
 
 function onFormChange(e) {
   const t = e.target;
-  if (t.name === 'f-date') { F.date = t.value; drawTimes(); }
+  if (t.name === 'f-date') { F.date = t.value; drawTimes(); drawDateHint(); }
   else if (t.name === 'f-time') { F.time = t.value; }
   else if (t.id === 'f-department') {
     const old = defaultBDept(F.department);
@@ -1100,9 +1109,10 @@ function onFormChange(e) {
     const it = box && F.items.find((x) => x.uid === Number(box.dataset.uid));
     const f = t.dataset.f;
     if (!it || !f) return;
-    if (f === 'kind') {
-      it.kind = t.value;
-      if (it.kind !== 'income') it.channel = '';
+    if (f === 'kindsel') {
+      const ko = KIND_OPTS.find((k) => k.v === t.value);
+      it.kind = ko ? ko.kind : '';
+      it.channel = ko ? ko.channel : '';
       const b = budgetById(it.budgetId);
       if (b && b.is_income !== (it.kind === 'income')) it.budgetId = '';
       drawItems();
@@ -1114,6 +1124,8 @@ function onFormChange(e) {
       drawItems();
     } else if (f === 'budgetId') {
       if (t.value === 'manual') { it.manual = true; it.budgetId = ''; }
+      else if (t.value === 'other') { it.showDept = true; it.budgetId = ''; it.manual = false; }
+      else if (t.value === 'own') { it.showDept = false; it.bdept = defaultBDept(F.department); it.budgetId = ''; it.manual = false; }
       else {
         it.manual = false;
         it.budgetId = t.value;
@@ -1154,13 +1166,12 @@ function validateForm() {
   if (!DEPARTMENTS.includes(F.department)) errs.push([$('#f-department'), '請選擇部門別']);
   for (const it of F.items) {
     const p = `#it-${it.uid}`;
-    if (!it.kind) errs.push([$(`${p}-kind`), '請選擇類型', $(`${p}-kind input`)]);
-    else if (it.kind === 'income' && !it.channel) errs.push([$(`${p}-channel`), '請選擇現金或匯款', $(`${p}-channel input`)]);
+    if (!it.kind || (it.kind === 'income' && !it.channel)) errs.push([$(`${p}-kind`), '請選擇類型']);
     if (isManual(it)) {
       if (!/^\d{1,2}-(\d{1,2}|R)-\d{1,2}-\d{1,2}$/.test(normCode(it.code))) errs.push([$(`${p}-code`), '類款代碼格式不正確，例如 3-1-2-4']);
       if (!clean(it.name)) errs.push([$(`${p}-name`), '請填科目名稱']);
     } else if (!it.budgetId) {
-      errs.push([$(`${p}-budget`), '請選擇預算科目；找不到可以選最後一項自己輸入']);
+      errs.push([$(`${p}-budget`), '請選擇預算科目；找不到可以選最後一項「自己輸入代碼」']);
     }
     if (clean(it.name).length > 60 || /[<>]/.test(it.name)) errs.push([$(`${p}-name`), '最多 60 字，不能包含 < 或 >']);
     if (!parseAmount(it.amount)) errs.push([$(`${p}-amount`), '請填 1～10,000,000 的整數金額']);
@@ -1246,6 +1257,8 @@ function renderSuccess() {
 /* ---------------- 事件 ---------------- */
 
 const ACTIONS = {
+  'print-forms-batch': async () => { await ensureBudget(); window.RBForms.print(S.lastBatch || []); },
+  'print-forms-next': async () => { await ensureBudget(); window.RBForms.print(S.nextBatch || []); },
   'show-register': () => { renderAuth('register'); $('#reg-department').focus(); },
   'show-login': () => { renderAuth('login'); $('#login-email').focus(); },
   'open-forgot': () => openForgot(),
@@ -1345,3 +1358,8 @@ window.RB = {
 };
 
 window.addEventListener('DOMContentLoaded', boot);
+
+// 安裝到桌面／主畫面用（只在正式網址註冊，本機測試不註冊）
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
