@@ -228,16 +228,29 @@ dialog::backdrop { background: rgba(19, 28, 46, 0.55); }
   .it-head { @apply hidden; }
   .it { @apply grid gap-x-2 gap-y-3 py-4 border-t border-line first:border-t-0;
         grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-areas: "n x" "kind kind" "budget budget" "name name" "amount amount" "sub sub"; }
+        grid-template-areas: "n x" "kind kind" "budget budget" "amount amount" "sub sub"; }
   .it-n { grid-area: n; @apply font-bold self-center; }
   .it-x { grid-area: x; }
   .it-kind { grid-area: kind; } .it-budget { grid-area: budget; } .it-name { grid-area: name; } .it-amount { grid-area: amount; }
   .it-sub { grid-area: sub; @apply text-[15px] text-ink-2 space-y-2 min-w-0; }
   .it-sub:empty { @apply hidden; }
+
+  /* 紙本預覽：手機在明細下面；大螢幕固定在右邊，邊填邊看 */
+  #form-record { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .pv-page { @apply m-0; }
+  .pv-page figcaption { @apply text-[14px] font-semibold text-ink-2 mb-1.5; }
+  .pv-sheet { @apply bg-white border border-line rounded-sm overflow-hidden; box-shadow: 0 1px 3px rgb(0 0 0 / 0.08); }
+  .pv-sheet .pf svg { display: block; width: 100%; height: auto; }
+  @media (min-width: 1280px) {
+    #form-record { grid-template-columns: minmax(0, 1fr) clamp(380px, 32vw, 520px); column-gap: 1.5rem; align-items: start; }
+    #form-record > * { grid-column: 1; }
+    #form-record > .fprev { grid-column: 2; grid-row: 1 / span 3; position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow-y: auto; }
+    #form-record > .bottom-bar { grid-column: 1 / -1; }
+  }
   @media (min-width: 1024px) {
-    .it-head, .it { grid-template-columns: 2rem 11.5rem minmax(0, 1.7fr) minmax(0, 1fr) 9.5rem 2.75rem; }
+    .it-head, .it { grid-template-columns: 2rem 11.5rem minmax(0, 1fr) 9.5rem 2.75rem; }
     .it-head { @apply grid gap-x-2 px-0 pb-2 border-b border-line text-[14px] font-semibold text-ink-2; }
-    .it { @apply py-3 gap-y-2 items-start; grid-template-areas: "n kind budget name amount x" ". sub sub sub sub ."; }
+    .it { @apply py-3 gap-y-2 items-start; grid-template-areas: "n kind budget amount x" ". sub sub sub ."; }
     .it-n { @apply self-start pt-3 font-semibold text-ink-2 tabular-nums; }
     .it-sub { @apply text-[14px]; }
     .it .label.it-lab { @apply sr-only; }

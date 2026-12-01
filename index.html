@@ -204,7 +204,7 @@
               <summary class="cursor-pointer font-semibold min-h-[44px] inline-flex items-center">類型怎麼選？</summary>
               <dl class="mt-1 grid sm:grid-cols-[7.5em_1fr] gap-x-3 gap-y-1 text-ink-2" id="kind-help"></dl>
             </details>
-            <div class="it-head" aria-hidden="true"><span>#</span><span>類型</span><span>預算科目</span><span>用途說明（選填）</span><span class="text-right">金額（元）</span><span></span></div>
+            <div class="it-head" aria-hidden="true"><span>#</span><span>類型</span><span>預算科目</span><span class="text-right">金額（元）</span><span></span></div>
             <div id="items"></div>
             <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
               <button type="button" class="btn-secondary btn-sm" data-action="add-item" id="btn-add-item">＋ 再加一筆</button>
@@ -214,6 +214,15 @@
               <label class="label" for="f-note">備註<span class="optional">選填・財務部看得到</span></label>
               <textarea class="input min-h-[72px]" id="f-note" maxlength="200" autocomplete="off"></textarea>
             </div>
+          </section>
+
+          <section class="fsec fprev" aria-labelledby="fs-prev">
+            <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+              <h2 class="fsec-title" id="fs-prev">紙本報帳單預覽</h2>
+              <span class="text-[14px] text-ink-2" id="prev-count"></span>
+            </div>
+            <p class="text-[14px] text-ink-2">送出後到會辦印出來就是這樣；簽名欄留白，到時本人簽名。</p>
+            <div id="form-preview" class="space-y-4"></div>
           </section>
 
           <section class="fsec" aria-labelledby="fs-carry">

@@ -478,10 +478,11 @@ function showView(name, title) {
     if (el) el.hidden = v !== name;
   }
   const admin = name.startsWith('admin-');
-  // 後台資料多，用寬版；前台維持好讀的寬度
+  // 後台資料多、登記表右邊有紙本預覽，用寬版；其他前台頁面維持好讀的寬度
+  const wide = admin || name === 'form';
   for (const el of $$('[data-wide]')) {
-    el.classList.toggle('max-w-6xl', !admin);
-    el.classList.toggle('max-w-[1680px]', admin);
+    el.classList.toggle('max-w-6xl', !wide);
+    el.classList.toggle('max-w-[1680px]', wide);
   }
   $('#admin-rail').classList.toggle('lg:block', admin);
   $('#admin-mobile-nav').hidden = !admin;
@@ -1047,8 +1048,7 @@ function itemHtml(it, i) {
     budgetCell = `<div class="it-budget">${lab('code', '類款代碼')}
       <input class="input tabular-nums" id="${p}-code" data-f="code" value="${esc(it.code)}" placeholder="例如 3-1-2-4" autocomplete="off" maxlength="12"></div>`;
   }
-  const nameCell = `<div class="it-name">${manual ? lab('name', '科目名稱') : lab('name', '用途說明', '<span class="optional">選填</span>')}
-    <input class="input" id="${p}-name" data-f="name" value="${esc(it.name)}" maxlength="60" autocomplete="off" placeholder="${manual ? '' : '不填就用科目名稱'}" aria-describedby="${p}-sub"></div>`;
+  const nameCell = '';
   const amountCell = `<div class="it-amount">${lab('amount', '金額（元）')}
     <input class="input tabular-nums text-right" id="${p}-amount" data-f="amount" value="${esc(it.amount)}" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="0" aria-describedby="${p}-amount-warn"></div>`;
   // 下面一行：說明、預算餘額、其他部門、自己輸入代碼
@@ -1061,10 +1061,12 @@ function itemHtml(it, i) {
     extra += `<div class="flex flex-wrap items-center gap-2"><label class="text-ink font-semibold" for="${p}-bdept">預算屬於</label>
       <select class="input w-auto min-w-[10rem]" id="${p}-bdept" data-f="bdept" autocomplete="off">${budgetDepts().map((d) => `<option value="${esc(d)}" ${d === it.bdept ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>`;
   }
-  if (manual && hasBudget()) {
-    extra += `<div class="flex flex-wrap items-center gap-2"><label class="text-ink font-semibold" for="${p}-code">類款代碼</label>
-      <input class="input w-40 tabular-nums" id="${p}-code" data-f="code" value="${esc(it.code)}" placeholder="例如 3-1-2-4" autocomplete="off" maxlength="12">
-      <span>四格用「-」隔開；收入第 2 格是 R</span></div>`;
+  if (manual) {
+    extra += `<div class="flex flex-wrap items-center gap-2">${hasBudget() ? `<label class="text-ink font-semibold" for="${p}-code">類款代碼</label>
+      <input class="input w-40 tabular-nums" id="${p}-code" data-f="code" value="${esc(it.code)}" placeholder="例如 3-1-2-4" autocomplete="off" maxlength="12">` : ''}
+      <label class="text-ink font-semibold" for="${p}-name">科目名稱</label>
+      <input class="input w-auto min-w-[14rem] flex-1" id="${p}-name" data-f="name" value="${esc(it.name)}" maxlength="60" autocomplete="off" placeholder="會印在報帳單的科目名稱欄">
+      ${hasBudget() ? '<span class="w-full">代碼四格用「-」隔開；收入第 2 格是 R</span>' : ''}</div>`;
   }
   const subHtml = `${sub.length ? `<p>${sub.join('<span aria-hidden="true">　</span>')}</p>` : ''}${extra}${
     !manual ? '' : ''}<div id="${p}-amount-warn" aria-live="polite">${overWarn(it)}</div>`;
@@ -1089,10 +1091,51 @@ function drawItems() {
 function drawSummary() {
   const items = F.items.map((it) => ({ kind: it.kind, name: itemName(it), amount: parseAmount(it.amount) }));
   const total = totalsText(items);
-  $('#items-total').textContent = `合計 ${total}`;
+  $('#items-total').textContent = /^合計/.test(total) ? total : `合計 ${total}`;
+  schedulePreview();
   const when = F.date ? `${fmtDay(F.date)}${F.time ? ` ${F.time}` : ''}・` : '';
   $('#form-total').textContent = `${when}${items.length} 筆・${total}`;
   $('#form-carry').innerHTML = carryHtml(carryList(items));
+}
+
+// 右邊（手機在下面）即時預覽紙本報帳單：用跟列印一樣的程式畫
+let previewTimer = 0;
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(drawPreview, 120);
+}
+function draftRecords() {
+  return F.items.filter((it) => it.kind && (it.kind !== 'income' || it.channel)).map((it, i) => {
+    const manual = isManual(it);
+    const b = !manual ? budgetById(it.budgetId) : null;
+    return {
+      id: `preview-${i}`, status: 'submitted', sheet_no: 1,
+      reimbursement_date: F.date || '', arrival_time: F.time ? `${F.time}:00` : '',
+      payee: clean(F.payee), department: F.department,
+      kind: it.kind, income_channel: it.kind === 'income' ? it.channel : null,
+      budget_item_id: b ? b.id : null,
+      category_code: manual ? normCode(it.code) : (b ? b.category_code : ''),
+      account_name: clean(it.name) || (b ? b.name : ''),
+      amount: parseAmount(it.amount) || 0,
+    };
+  });
+}
+function drawPreview() {
+  const box = $('#form-preview');
+  if (!box || !window.RBForms) return;
+  const drafts = draftRecords();
+  if (!drafts.length) {
+    $('#prev-count').textContent = '';
+    box.innerHTML = '<p class="text-ink-2 text-[15px] py-6 text-center">選好每一筆的類型後，這裡會出現報帳單的樣子。</p>';
+    return;
+  }
+  // 日期還沒選時，日期欄先留白
+  const { pages, html } = window.RBForms.build(drafts);
+  $('#prev-count').textContent = `共 ${pages.length} 張`;
+  box.innerHTML = pages.map((pg, i) => `<figure class="pv-page">
+      <figcaption>第 ${i + 1} 張・${esc(pg.label)}・${pg.rows.length} 筆</figcaption>
+      <div class="pv-sheet" aria-hidden="true">${pg.html}</div></figure>`).join('');
+  window.RBForms.ensureFont(html).catch(() => {});
 }
 
 function onFormChange(e) {

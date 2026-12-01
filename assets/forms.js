@@ -30,7 +30,7 @@
     return [cnSmall(Math.floor(n / 10000)), DIG[Math.floor(n / 1000) % 10], DIG[Math.floor(n / 100) % 10], DIG[Math.floor(n / 10) % 10], DIG[n % 10]];
   }
   const num = (n) => Math.round(Number(n) || 0).toLocaleString('zh-TW');
-  const roc = (d) => { const [y, m, day] = d.split('-').map(Number); return [y - 1911, m, day]; };
+  const roc = (d) => { if (!d) return ['', '', '']; const [y, m, day] = d.split('-').map(Number); return [y - 1911, m, day]; };
   const total = (list) => list.reduce((t, r) => t + (Number(r.amount) || 0), 0);
 
   /* ---------- 畫圖小工具（座標都是 mm） ---------- */
@@ -122,14 +122,16 @@
       if (!r) continue;
       String(r.category_code || '').split('-').slice(0, 4).forEach((p, k) => { g += fit(colC[k], yc, p, 9, { anchor: 'middle' }); });
       g += fit(44.8, yc, r.account_name, 92, { twoLines: true });
-      g += text(W - 3.5, yc, num(r.amount), { anchor: 'end' });
+      if (Number(r.amount)) g += text(W - 3.5, yc, num(r.amount), { anchor: 'end' });
     }
     // 總計
     const ty = 133.1;
     g += text(1.5, ty, '總計') + text(44.7, ty, '新台幣') + text(66.8, ty, '萬') + text(79.8, ty, '仟') + text(92.7, ty, '佰')
       + text(105.7, ty, '拾') + text(115.8, ty, '元整(大寫)') + text(142.4, ty, '$');
-    [[62.1, 9], [75.4, 8.4], [88.35, 8.4], [101.3, 8.4], [112.85, 5.6]].forEach(([cx, w], k) => { g += fit(cx, ty, slots[k], w, { anchor: 'middle' }); });
-    g += text(W - 3.5, ty, num(sum), { anchor: 'end' });
+    if (sum) {
+      [[62.1, 9], [75.4, 8.4], [88.35, 8.4], [101.3, 8.4], [112.85, 5.6]].forEach(([cx, w], k) => { g += fit(cx, ty, slots[k], w, { anchor: 'middle' }); });
+      g += text(W - 3.5, ty, num(sum), { anchor: 'end' });
+    }
     // 類型
     const kinds = [['reimburse', '事後報帳（附憑證）'], ['advance', '預先支用（附請款單，並於二週內繳回憑證）'], ['transfer', '轉帳申請（附轉帳申請書，補上匯款證明、憑證）']];
     [146.1, 153.8, 161.3].forEach((yc, k) => { g += checkbox(0.6, yc, r0.kind === kinds[k][0]) + text(4.6, yc, kinds[k][1]); });
@@ -186,13 +188,15 @@
       g += fit(1.6, yc - 2.2, r.category_code, 37, { size: 3.6 }) + fit(1.6, yc + 2.4, bname, 37, { size: 3.6 });
       const memo = `${b && b.name === r.account_name ? '' : `${r.account_name}・`}${r.income_channel === 'transfer' ? '匯款' : '現金'}`;
       g += fit(42.0, yc, memo, 80, { size: S, twoLines: true });
-      g += text(W - 3.5, yc, num(r.amount), { size: S, anchor: 'end' });
+      if (Number(r.amount)) g += text(W - 3.5, yc, num(r.amount), { size: S, anchor: 'end' });
     }
     const ty = 132.65;
     g += text(1.7, ty, '總計（大寫）', { size: S }) + text(41.9, ty, '新台幣', { size: S }) + text(60.2, ty, '萬', { size: S }) + text(70.3, ty, '仟', { size: S })
       + text(80.3, ty, '佰', { size: S }) + text(90.2, ty, '拾', { size: S }) + text(100.6, ty, '元整', { size: S }) + text(127.5, ty, '$', { size: S });
-    [[57.05, 6.0], [67.25, 5.6], [77.3, 5.6], [87.25, 5.6], [97.4, 5.6]].forEach(([cx, w], k) => { g += fit(cx, ty, slots[k], w, { size: S, anchor: 'middle' }); });
-    g += text(W - 3.5, ty, num(sum), { size: S, anchor: 'end' });
+    if (sum) {
+      [[57.05, 6.0], [67.25, 5.6], [77.3, 5.6], [87.25, 5.6], [97.4, 5.6]].forEach(([cx, w], k) => { g += fit(cx, ty, slots[k], w, { size: S, anchor: 'middle' }); });
+      g += text(W - 3.5, ty, num(sum), { size: S, anchor: 'end' });
+    }
     g += text(1.7, 145.25, '經手人簽名：', { size: S }) + text(84.6, 145.25, '主辦單位主管簽名：', { size: S });
     g += text(1.7, 158.05, '財務部部長簽名：', { size: S }) + text(84.6, 158.05, '會計長簽名：', { size: S });
     g += text(1.7, 170.95, '會長簽名：', { size: S });
@@ -219,8 +223,8 @@
     g += text(1.8, c(2), '收款人帳號：', { size: S }) + text(1.8, c(3), '收款人戶名：', { size: S });
     g += text(1.8, c(4), '匯款金額（大寫）：', { size: S }) + text(36.1, c(4), '新台幣', { size: S }) + text(67.0, c(4), '萬', { size: S }) + text(78.4, c(4), '仟', { size: S })
       + text(89.9, c(4), '佰', { size: S }) + text(100.4, c(4), '拾', { size: S }) + text(111.4, c(4), '元整', { size: S });
-    [[57.4, 18], [74.65, 6.5], [86.1, 6.5], [97.1, 5.5], [107.85, 6.0]].forEach(([cx, w], k) => { g += fit(cx, c(4), slots[k], w, { size: S, anchor: 'middle' }); });
-    g += text(1.8, c(5), '匯款金額（阿拉伯數字）：$', { size: S }) + text(52.0, c(5), num(r.amount), { size: S });
+    if (Number(r.amount)) [[57.4, 18], [74.65, 6.5], [86.1, 6.5], [97.1, 5.5], [107.85, 6.0]].forEach(([cx, w], k) => { g += fit(cx, c(4), slots[k], w, { size: S, anchor: 'middle' }); });
+    g += text(1.8, c(5), '匯款金額（阿拉伯數字）：$', { size: S }) + (Number(r.amount) ? text(52.0, c(5), num(r.amount), { size: S }) : '');
     g += text(1.8, c(6), '申請人簽名：', { size: S });
     g += text(1.8, c(7), '會計長簽名：', { size: S }) + text(84.3, c(7), '財務部部長簽名：', { size: S });
     return page((210 - W) / 2, g);
@@ -228,6 +232,7 @@
 
   /* ---------- 分張 ---------- */
   const chunk = (list, n) => { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; };
+  const KIND_ZH = { reimburse: '事後報帳', advance: '預先支用', transfer: '轉帳申請' };
   const printable = (records) => records.filter((r) => ['submitted', 'approved', 'done'].includes(r.status))
     .sort((a, b) => (a.reimbursement_date + a.arrival_time).localeCompare(b.reimbursement_date + b.arrival_time) || a.id.localeCompare(b.id));
   const baseKey = (r) => [r.reimbursement_date, r.payee, r.department, r.kind].join('|');
@@ -243,11 +248,12 @@
     }
     const pages = [];
     for (const list of groups.values()) {
-      const sheet = list[0].kind === 'income' ? incomeSheet : claimSheet;
-      for (const part of chunk(list, 5)) pages.push(sheet(part));
-      if (list[0].kind === 'transfer') list.forEach((r) => pages.push(transferSheet(r)));
+      const income = list[0].kind === 'income';
+      const sheet = income ? incomeSheet : claimSheet;
+      for (const part of chunk(list, 5)) pages.push({ label: income ? '收入憑證' : `報帳單・${KIND_ZH[list[0].kind] || ''}`, rows: part, html: sheet(part) });
+      if (list[0].kind === 'transfer') list.forEach((r) => pages.push({ label: '轉帳申請書', rows: [r], html: transferSheet(r) }));
     }
-    return { html: pages.join(''), count: pages.length };
+    return { html: pages.map((x) => x.html).join(''), count: pages.length, pages };
   }
 
   /* ---------- 字體：有標楷體就用；沒有就先載入全字庫正楷體再列印 ---------- */
