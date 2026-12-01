@@ -1,0 +1,13 @@
+{
+  "name": "nccusa-reimbursement",
+  "private": true,
+  "description": "國立政治大學學生會 財務部線上報帳與核銷系統",
+  "scripts": {
+    "build:css": "tailwindcss -c tailwind.config.js -i src/input.css -o assets/app.css --minify",
+    "vendor": "cp node_modules/@supabase/supabase-js/dist/umd/supabase.js assets/vendor/supabase.js"
+  },
+  "devDependencies": {
+    "@supabase/supabase-js": "^2",
+    "tailwindcss": "^3.4"
+  }
+}

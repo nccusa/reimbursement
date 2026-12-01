@@ -1,0 +1,480 @@
+// 政大學生會財務部報帳系統：後端 API
+// - 註冊、忘記密碼、管理員操作（刪除人員、重設密碼）
+// - 寄信：和聖誕露天電影院同一套做法——信件放進佇列，透過學生會 Gmail（Gmail API，只有寄信權限）寄出；
+//   pg_cron 每 5 分鐘帶 Vault 裡的排程密碼呼叫一次（action: "cron"），送出／取消後前端也會請它立刻寄。
+// - 所有金鑰都放在 Supabase 的 Edge Function Secrets，不寫進程式碼（這份程式碼在公開的 GitHub repo）。
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const env = (k: string) => Deno.env.get(k) ?? "";
+const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const DEPARTMENTS = [
+  "會長", "副會長", "研學會", "秘書部", "財務部", "公關部", "權益部", "活動部",
+  "學術部", "社團部", "國際事務部", "會計單位", "選委會", "學生議會", "評委會",
+];
+
+// 常見打錯的 Email 網域（沿用露天電影院報名系統的清單）
+const TYPO_DOMAINS = new Set([
+  "gmail.con", "gmail.co", "gmail.cm", "gmail.om", "gmail.cpm", "gmail.cim", "gmail.comm", "gmail.com.tw",
+  "gamil.com", "gmial.com", "gmai.com", "gmal.com", "gnail.com", "gmaill.com", "gmail.coom", "gmil.com",
+  "nccu.g.edu.tw", "g.ncc.edu.tw", "g.nccu.wdu.tw", "g.nccu.edu.com", "g.nccu.edu", "g.nccu.edu.t", "gnccu.edu.tw",
+  "g.nccu.edu.tww", "g.nccu.eud.tw", "g.nccu.ed.tw", "g.nccu.tw", "m2.nccu.edu.tw", "nccu.edu.com",
+  "yahoo.con", "yahoo.com.tww", "yaho.com.tw", "yahoo.com.t", "hotmail.con", "hotmial.com", "outlook.con",
+  "icloud.con", "iclould.com",
+]);
+
+// 頻率限制（同一個網路來源；校園 Wi-Fi 共用對外 IP，上限不能太低）
+const LIMITS: Record<string, { perHour: number }> = {
+  register: { perHour: 100 },
+  "reset-request": { perHour: 20 },
+  "reset-confirm": { perHour: 30 },
+};
+
+function validPositions(dept: string): string[] {
+  if (dept === "會長") return ["會長"];
+  if (dept === "副會長") return ["副會長"];
+  if (dept === "學生議會") return ["議長", "副議長", "議員"];
+  if (dept === "評委會") return ["主席", "副主席", "委員"];
+  if (dept === "選委會") return ["主委", "副主委", "委員"];
+  if (DEPARTMENTS.includes(dept)) return ["部長", "次長", "部員"];
+  return [];
+}
+
+class AppError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
+// 全形轉半形、去頭尾空白、連續空白縮成一個
+function clean(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  return v.normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function cleanName(v: unknown, label = "姓名"): string {
+  const s = clean(v, 60);
+  if (s.length < 1 || s.length > 30 || /[<>\p{Cc}]/u.test(s)) {
+    throw new AppError(`${label}格式不正確（1～30 字，不能包含 < 或 >）`);
+  }
+  return s;
+}
+
+function cleanEmail(v: unknown): string {
+  const e = clean(v, 200).replace(/\s/g, "").toLowerCase();
+  if (!/^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test(e) || e.length > 120) throw new AppError("Email 格式不正確");
+  if (TYPO_DOMAINS.has(e.split("@")[1])) {
+    throw new AppError("Email 的網域（@ 後面）好像打錯了，請再確認一次；政大學校信箱是「學號@g.nccu.edu.tw」");
+  }
+  return e;
+}
+
+function checkPassword(v: unknown): string {
+  const p = typeof v === "string" ? v : "";
+  if (p.length < 8) throw new AppError("密碼至少需要 8 個字元");
+  if (p.length > 72) throw new AppError("密碼最多 72 個字元");
+  return p;
+}
+
+async function sha256(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function taipeiNow(): string {
+  return new Date().toLocaleString("sv-SE", { timeZone: "Asia/Taipei" }).slice(0, 16);
+}
+
+function hhmm(t: string): string {
+  return (t || "").slice(0, 5);
+}
+
+function clientIp(req: Request): string {
+  const cf = req.headers.get("cf-connecting-ip");
+  if (cf) return cf.trim();
+  const xff = req.headers.get("x-forwarded-for") ?? "";
+  return xff.split(",")[0].trim() || "unknown";
+}
+
+async function rateLimit(req: Request, kind: string) {
+  const limit = LIMITS[kind];
+  if (!limit) return;
+  const ipHash = await sha256(`rb|${kind}|${clientIp(req)}`);
+  const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const { count } = await db.from("rb_req_attempts").select("id", { count: "exact", head: true })
+    .eq("kind", kind).eq("ip_hash", ipHash).gte("at", since);
+  if ((count ?? 0) >= limit.perHour) {
+    throw new AppError("這個網路在 1 小時內已經操作很多次，請稍後再試；急的話可以改用手機行動網路", 429);
+  }
+  await db.from("rb_req_attempts").insert({ kind, ip_hash: ipHash });
+}
+
+async function getCaller(req: Request) {
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!token || token.startsWith("sb_")) throw new AppError("請先登入", 401);
+  const { data, error } = await db.auth.getUser(token);
+  if (error || !data?.user) throw new AppError("登入已失效，請重新登入", 401);
+  const { data: prof } = await db.from("rb_profiles").select("*").eq("id", data.user.id).maybeSingle();
+  if (!prof) throw new AppError("找不到報帳帳號資料", 403);
+  return prof;
+}
+
+async function requireAdmin(req: Request) {
+  const caller = await getCaller(req);
+  if (!caller.is_admin) throw new AppError("需要財務部管理權限", 403);
+  return caller;
+}
+
+async function audit(actor: string | null, action: string, entity: string, entityId: string | null, detail: unknown) {
+  await db.from("rb_audit_log").insert({ actor, action, entity, entity_id: entityId, detail });
+}
+
+// ---------------- Gmail 寄信（和露天電影院 send-emails 同一套） ----------------
+
+function b64url(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+const enc = new TextEncoder();
+const b64 = (t: string) => b64url(enc.encode(t)).replace(/-/g, "+").replace(/_/g, "/");
+const encHeader = (t: string) => `=?UTF-8?B?${b64(t)}?=`;
+
+function buildRaw(to: string, subject: string, body: string, replyTo: string): string {
+  if (/[\r\n]/.test(to) || /[\r\n]/.test(subject) || /[\r\n]/.test(replyTo)) throw new Error("標頭含有換行字元");
+  const lines = [
+    `From: ${encHeader(env("GMAIL_FROM_NAME") || "政大學生會財務部")} <${env("GMAIL_FROM")}>`,
+    `To: <${to}>`,
+    ...(replyTo ? [`Reply-To: <${replyTo}>`] : []),
+    `Subject: ${encHeader(subject)}`,
+    "MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    (b64(body).match(/.{1,76}/g) ?? []).join("\r\n"),
+  ];
+  return b64url(enc.encode(lines.join("\r\n")));
+}
+
+function gmailReady(): boolean {
+  return Boolean(env("GMAIL_CLIENT_ID") && env("GMAIL_CLIENT_SECRET") && env("GMAIL_REFRESH_TOKEN") && env("GMAIL_FROM"));
+}
+
+async function gmailToken(): Promise<string> {
+  const r = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: env("GMAIL_CLIENT_ID"),
+      client_secret: env("GMAIL_CLIENT_SECRET"),
+      refresh_token: env("GMAIL_REFRESH_TOKEN"),
+      grant_type: "refresh_token",
+    }),
+  });
+  const d = await r.json();
+  if (!r.ok) throw new Error("GMAIL_AUTH:" + (d.error_description || d.error || r.status));
+  return d.access_token;
+}
+
+async function gmailSend(token: string, to: string, subject: string, body: string, replyTo: string) {
+  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ raw: buildRaw(to, subject, body, replyTo) }),
+  });
+  if (!r.ok) throw new Error(`Gmail ${r.status}: ${(await r.text()).slice(0, 300)}`);
+}
+
+async function notifyDiscord(text: string) {
+  const url = env("DISCORD_WEBHOOK_URL");
+  if (!url) return;
+  try {
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: text.slice(0, 1900) }),
+    });
+  } catch (_) { /* 通知失敗不影響寄信 */ }
+}
+
+async function financeEmail(): Promise<string> {
+  const { data } = await db.from("rb_settings").select("finance_email").eq("id", 1).single();
+  return data?.finance_email ?? "";
+}
+
+// 把佇列裡已核准的信寄出（每日上限由資料庫 rb_claim_emails 控制）
+async function flushQueue(max: number) {
+  if (!gmailReady()) return { sent: 0, failed: 0, skipped: "Gmail 尚未授權，信件先留在佇列" };
+  const { data: batch, error } = await db.rpc("rb_claim_emails", { p_max: max });
+  if (error) throw new Error(error.message);
+  if (!batch?.length) return { sent: 0, failed: 0 };
+
+  let token: string;
+  try {
+    token = await gmailToken();
+  } catch (e) {
+    for (const m of batch) await db.rpc("rb_finish_email", { p_id: m.id, p_ok: false, p_error: String(e) });
+    await notifyDiscord("⚠️【報帳系統寄信】Gmail 授權失效，信件暫停寄出。\n處理步驟：\n1. 打開報帳系統後台「系統寄信紀錄中心」確認失敗的信\n2. 請 Claude 協助重新授權 Gmail\n3. 授權完成後，在寄信紀錄按「重新寄送失敗的信」");
+    return { sent: 0, failed: batch.length, error: "Gmail 授權失效" };
+  }
+
+  const replyTo = await financeEmail();
+  let sent = 0, failed = 0;
+  for (const m of batch) {
+    try {
+      await gmailSend(token, m.to_email, m.subject, m.body, replyTo);
+      await db.rpc("rb_finish_email", { p_id: m.id, p_ok: true, p_error: null });
+      sent++;
+    } catch (e) {
+      await db.rpc("rb_finish_email", { p_id: m.id, p_ok: false, p_error: String(e) });
+      failed++;
+    }
+  }
+  if (failed) {
+    await notifyDiscord(`⚠️【報帳系統寄信】這一輪有 ${failed} 封寄送失敗（成功 ${sent} 封）。\n處理步驟：\n1. 打開報帳系統後台「系統寄信紀錄中心」查看原因\n2. 修正後按「重新寄送失敗的信」`);
+  }
+  return { sent, failed };
+}
+
+async function queueStatus(id: string | null) {
+  if (!id) return { status: "blocked", error: "信件沒有產生" };
+  const { data } = await db.from("rb_email_queue").select("status, error").eq("id", id).single();
+  return data ?? { status: "unknown", error: null };
+}
+
+// ---------------- actions ----------------
+
+async function register(req: Request, body: Record<string, unknown>) {
+  await rateLimit(req, "register");
+  const fullName = cleanName(body.fullName);
+  const email = cleanEmail(body.email);
+  const password = checkPassword(body.password);
+  const department = clean(body.department, 20);
+  const position = clean(body.position, 20);
+  if (!DEPARTMENTS.includes(department)) throw new AppError("請選擇部門");
+  if (!validPositions(department).includes(position)) throw new AppError("請選擇正確的職位");
+
+  const { data: created, error } = await db.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+    user_metadata: { app: "nccusa-reimbursement" },
+  });
+  if (error || !created?.user) {
+    const msg = (error?.message ?? "").toLowerCase();
+    if (msg.includes("already") || msg.includes("registered") || msg.includes("exists")) {
+      throw new AppError("這個 Email 已經註冊過了，請直接登入；忘記密碼可以用「忘記密碼？」重設");
+    }
+    if (msg.includes("password")) throw new AppError("密碼強度不足，請換一組較長的密碼");
+    throw new AppError("建立帳號失敗，請稍後再試", 500);
+  }
+
+  const { error: pErr } = await db.from("rb_profiles").insert({
+    id: created.user.id,
+    full_name: fullName,
+    email,
+    department,
+    position,
+    can_special: position === "部長",
+  });
+  if (pErr) {
+    await db.auth.admin.deleteUser(created.user.id);
+    const m = pErr.message ?? "";
+    if (m.includes("名額已滿") || m.includes("部門與職位")) throw new AppError(m);
+    throw new AppError("建立帳號失敗，請稍後再試", 500);
+  }
+  await audit(created.user.id, "register", "rb_profiles", created.user.id, { name: fullName, department, position });
+  return { ok: true };
+}
+
+async function kick(req: Request) {
+  await getCaller(req);
+  return { ok: true, ...(await flushQueue(10)) };
+}
+
+async function adminTest(req: Request) {
+  const caller = await requireAdmin(req);
+  const to = await financeEmail();
+  const { data: id } = await db.rpc("rb_enqueue_email", {
+    p_key: "test", p_to: to, p_vars: { "時間": taipeiNow() }, p_record_id: null, p_priority: 1,
+  });
+  await audit(caller.id, "email_test", "rb_email_queue", id, null);
+  const flush = await flushQueue(5);
+  return { ok: true, ...flush, ...(await queueStatus(id)) };
+}
+
+async function adminSummary(req: Request) {
+  const caller = await requireAdmin(req);
+  const ts = taipeiNow();
+  const { data: settings } = await db.from("rb_settings").select("semester_name, finance_email").eq("id", 1).single();
+  const { data: recs } = await db.from("rb_records").select("*").eq("is_cancelled", false)
+    .order("reimbursement_date", { ascending: true }).order("arrival_time", { ascending: true }).limit(2000);
+  const lines = (recs ?? []).map((r, i) =>
+    `${i + 1}. [${r.reimbursement_date} ${hhmm(r.arrival_time)}] ${r.department}｜${r.submitter_name}（領錢人：${r.payee}）｜類款：${r.category_code}｜${r.account_name}｜${r.flow_type}（${r.method}）｜申請：NT$${r.amount}｜實際：${r.actual_amount !== null ? "NT$" + r.actual_amount : "未填"}｜狀態：${r.is_completed ? "已完成" : "未完成"}`
+  );
+  const vars = {
+    "學期": settings?.semester_name ?? "",
+    "彙整時間": ts,
+    "有效筆數": String(lines.length),
+    "總表內容": lines.length ? lines.join("\n") : "（目前尚無有效報帳單據）",
+  };
+  const { data: id } = await db.rpc("rb_enqueue_email", {
+    p_key: "summary", p_to: settings?.finance_email ?? "", p_vars: vars, p_record_id: null, p_priority: 1,
+  });
+  await audit(caller.id, "email_summary", "rb_email_queue", id, { count: lines.length });
+  const flush = await flushQueue(5);
+  const { data: row } = await db.from("rb_email_queue").select("*").eq("id", id).single();
+  return { ok: true, ...flush, email: row };
+}
+
+async function resetRequest(req: Request, body: Record<string, unknown>) {
+  await rateLimit(req, "reset-request");
+  const email = cleanEmail(body.email);
+  const generic = { ok: true, message: "若此信箱已註冊，驗證碼已寄出，請到信箱查收（15 分鐘內有效）。" };
+  const { data: prof } = await db.from("rb_profiles").select("*").eq("email", email).maybeSingle();
+  if (!prof) return generic;
+
+  const { data: existing } = await db.from("rb_reset_codes").select("last_sent_at").eq("user_id", prof.id).maybeSingle();
+  if (existing && Date.now() - new Date(existing.last_sent_at).getTime() < 60 * 1000) {
+    throw new AppError("剛剛已寄出驗證碼，請等 1 分鐘後再重新寄送", 429);
+  }
+  if (!gmailReady()) throw new AppError("目前無法寄出驗證碼，請直接聯繫財務部協助重設密碼", 503);
+  const { data: left } = await db.rpc("rb_emails_left_24h");
+  if ((left ?? 0) <= 0) throw new AppError("今天的寄信額度已用完，請直接聯繫財務部協助重設密碼", 503);
+
+  const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+  await db.from("rb_reset_codes").upsert({
+    user_id: prof.id,
+    code_hash: await sha256(`${prof.id}:${code}`),
+    expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    attempts: 0,
+    last_sent_at: new Date().toISOString(),
+  });
+
+  // 驗證碼信直接寄出，不經過排程；寄信紀錄裡只留一份把驗證碼遮掉的版本
+  const { data: tpl } = await db.from("rb_email_templates").select("subject, body").eq("key", "password_reset").single();
+  const render = (c: string) => (tpl?.body ?? "")
+    .replaceAll("{{姓名}}", prof.full_name).replaceAll("{{部門}}", prof.department)
+    .replaceAll("{{職位}}", prof.position).replaceAll("{{驗證碼}}", c);
+  const subject = tpl?.subject ?? "[政大學生會財務部] 報帳系統密碼重設安全驗證碼";
+  const { data: logRow } = await db.from("rb_email_queue").insert({
+    template_key: "password_reset",
+    to_email: prof.email,
+    subject,
+    body: render("●●●●●●（已隱藏）"),
+    priority: 0,
+    status: "sending",
+    sent_at: new Date().toISOString(),
+  }).select("id").single();
+  const logId = logRow?.id;
+  try {
+    const token = await gmailToken();
+    await gmailSend(token, prof.email, subject, render(code), await financeEmail());
+    await db.rpc("rb_finish_email", { p_id: logId, p_ok: true, p_error: null });
+  } catch (e) {
+    await db.rpc("rb_finish_email", { p_id: logId, p_ok: false, p_error: String(e) });
+    await db.from("rb_reset_codes").delete().eq("user_id", prof.id);
+    throw new AppError("目前無法寄出驗證碼，請直接聯繫財務部協助重設密碼", 503);
+  }
+  return generic;
+}
+
+async function resetConfirm(req: Request, body: Record<string, unknown>) {
+  await rateLimit(req, "reset-confirm");
+  const email = cleanEmail(body.email);
+  const code = clean(body.code, 10).replace(/\s/g, "");
+  const password = checkPassword(body.newPassword);
+  const { data: prof } = await db.from("rb_profiles").select("id").eq("email", email).maybeSingle();
+  const { data: row } = prof
+    ? await db.from("rb_reset_codes").select("*").eq("user_id", prof.id).maybeSingle()
+    : { data: null };
+  if (!prof || !row || new Date(row.expires_at).getTime() < Date.now()) {
+    throw new AppError("驗證碼已過期或不存在，請重新寄送驗證碼");
+  }
+  if (row.attempts >= 5) throw new AppError("嘗試次數過多，請重新寄送驗證碼");
+  if ((await sha256(`${prof.id}:${code}`)) !== row.code_hash) {
+    await db.from("rb_reset_codes").update({ attempts: row.attempts + 1 }).eq("user_id", prof.id);
+    throw new AppError("驗證碼不正確，請檢查信件後重試");
+  }
+  const { error } = await db.auth.admin.updateUserById(prof.id, { password });
+  if (error) throw new AppError("密碼更新失敗，請換一組密碼再試");
+  await db.from("rb_reset_codes").delete().eq("user_id", prof.id);
+  await audit(prof.id, "password_reset", "rb_profiles", prof.id, null);
+  return { ok: true };
+}
+
+async function adminDeleteUser(req: Request, body: Record<string, unknown>) {
+  const caller = await requireAdmin(req);
+  const userId = clean(body.userId, 40);
+  if (userId === caller.id) throw new AppError("不能刪除自己的帳號");
+  // 只刪報帳系統的人員（這個 Supabase 專案也放其他系統）
+  const { data: target } = await db.from("rb_profiles").select("*").eq("id", userId).maybeSingle();
+  if (!target) throw new AppError("找不到這位人員", 404);
+  const { error } = await db.auth.admin.deleteUser(userId);
+  if (error) throw new AppError("刪除失敗，請稍後再試", 500);
+  await audit(caller.id, "user_delete", "rb_profiles", userId, {
+    name: target.full_name, email: target.email, department: target.department, position: target.position,
+  });
+  return { ok: true };
+}
+
+async function adminSetPassword(req: Request, body: Record<string, unknown>) {
+  const caller = await requireAdmin(req);
+  const userId = clean(body.userId, 40);
+  const password = checkPassword(body.newPassword);
+  const { data: target } = await db.from("rb_profiles").select("id, full_name").eq("id", userId).maybeSingle();
+  if (!target) throw new AppError("找不到這位人員", 404);
+  const { error } = await db.auth.admin.updateUserById(userId, { password });
+  if (error) throw new AppError("密碼更新失敗，請換一組密碼再試");
+  await audit(caller.id, "admin_set_password", "rb_profiles", userId, { name: target.full_name });
+  return { ok: true };
+}
+
+async function cron(req: Request) {
+  const given = req.headers.get("x-cron-secret") ?? "";
+  if (!given) throw new AppError("forbidden", 403);
+  const { data: ok } = await db.rpc("rb_cron_ok", { p_secret: given });
+  if (ok !== true) throw new AppError("forbidden", 403);
+  return await flushQueue(40);
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  try {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    switch (clean(body.action, 40)) {
+      case "register": return json(await register(req, body));
+      case "kick": return json(await kick(req));
+      case "admin-test-email": return json(await adminTest(req));
+      case "admin-summary-email": return json(await adminSummary(req));
+      case "reset-request": return json(await resetRequest(req, body));
+      case "reset-confirm": return json(await resetConfirm(req, body));
+      case "admin-delete-user": return json(await adminDeleteUser(req, body));
+      case "admin-set-password": return json(await adminSetPassword(req, body));
+      case "cron": return json(await cron(req));
+      default: return json({ error: "未知的操作" }, 400);
+    }
+  } catch (e) {
+    if (e instanceof AppError) return json({ error: e.message }, e.status);
+    console.error(e);
+    return json({ error: "系統發生錯誤，請稍後再試" }, 500);
+  }
+});

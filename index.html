@@ -1,0 +1,932 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>國立政治大學學生會｜財務部線上報帳與核銷系統</title>
+  <meta name="robots" content="noindex" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/app.css" />
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 頂部即時系統時間與前後台切換列 -->
+  <div class="bg-navy-950 text-slate-200 border-b border-navy-700 text-xs">
+    <div class="max-w-7xl mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <span class="inline-flex items-center px-2 py-0.5 rounded bg-slate-700/60 text-slate-200 border border-slate-500/40 font-medium">
+          系統即時時間
+        </span>
+        <span id="sim-clock-display" class="font-mono font-semibold text-slate-200 text-sm"></span>
+      </div>
+
+      <div class="flex items-center gap-1.5 bg-navy-900 p-1 rounded-xl border border-navy-700">
+        <button type="button" id="portal-switch-user" onclick="switchPortalMode('user')"
+          class="px-3 py-1 rounded-lg text-xs font-bold bg-slate-200 text-navy-950 shadow-sm transition cursor-pointer">
+          使用者報帳前台
+        </button>
+        <button type="button" id="portal-switch-admin" onclick="switchPortalMode('admin')"
+          class="px-3 py-1 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition cursor-pointer">
+          財務部管理後台
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 主導覽列 -->
+  <header class="bg-navy-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div id="header-logo-badge" class="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-500 to-navy-700 border border-slate-400/30 flex items-center justify-center text-white font-bold text-lg shadow">
+          財
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 id="header-main-title" class="text-lg sm:text-xl font-bold tracking-tight text-slate-100">國立政治大學學生會｜財務部報帳系統</h1>
+            <span id="header-semester-badge" class="hidden text-xs px-2.5 py-0.5 rounded-full bg-navy-800 text-slate-200 border border-navy-700"></span>
+          </div>
+          <p id="header-sub-title" class="text-xs text-slate-300/80">NCCUSA Department of Finance ・ 線上報帳預約與核銷管理平台</p>
+        </div>
+      </div>
+
+      <div id="header-user-area" class="flex flex-wrap items-center gap-2 sm:gap-3">
+        <button type="button" onclick="refreshAll(true)" id="cloud-sync-badge" title="點擊重新載入最新資料"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-navy-800 hover:bg-navy-700 border border-slate-500/40 text-xs text-slate-200 transition cursor-pointer">
+          <span id="cloud-sync-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="cloud-sync-text">連線中...</span>
+        </button>
+        <span id="current-user-pill" class="hidden text-xs sm:text-sm bg-navy-800 border border-navy-700 px-3 py-1.5 rounded-xl text-slate-200"></span>
+        <button type="button" id="logout-btn" onclick="handleGlobalLogout()"
+          class="hidden px-3.5 py-1.5 rounded-xl bg-red-950/90 hover:bg-red-900 text-red-200 border border-red-800/60 text-xs sm:text-sm font-medium transition cursor-pointer">
+          登出系統
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 全域訊息提示框 -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-md w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+
+    <!-- ===================================================================== -->
+    <!--                       A 區：使用者報帳前台                             -->
+    <!-- ===================================================================== -->
+    <div id="user-portal-container">
+
+      <!-- 1. 前台未登入入口區 -->
+      <section id="auth-section" class="fade-in space-y-6">
+        <div class="bg-slate-50 rounded-2xl p-5 shadow-sm border border-slate-300/80 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div class="flex items-start gap-3.5">
+            <div class="w-10 h-10 rounded-xl bg-navy-900 text-slate-200 flex items-center justify-center shrink-0 mt-0.5 font-bold">
+              公告
+            </div>
+            <div>
+              <h2 class="font-bold text-navy-900 text-base" id="auth-semester-title">報帳時段公告</h2>
+              <p class="text-sm text-slate-600 mt-1" id="auth-schedule-desc">載入中...</p>
+              <p class="text-xs text-slate-600 mt-1 font-medium">
+                ※ 每週日 23:59 準時截止次週報帳登記，逾時僅能登記更後面週次之報帳日；送出報帳時系統將寄確認信至您的常用信箱。
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div id="member-auth-wrapper" class="max-w-2xl mx-auto">
+          <div class="bg-slate-50 rounded-2xl shadow-sm border border-slate-300/80 overflow-hidden">
+            <div class="flex border-b border-slate-300/80 bg-slate-200/60">
+              <button type="button" id="tab-member-login" onclick="switchAuthTab('login')"
+                class="flex-1 py-3.5 text-sm font-bold text-navy-900 border-b-2 border-navy-900 bg-slate-50 transition cursor-pointer">
+                使用者 帳號登入
+              </button>
+              <button type="button" id="tab-member-register" onclick="switchAuthTab('register')"
+                class="flex-1 py-3.5 text-sm font-semibold text-slate-500 hover:text-navy-900 transition cursor-pointer">
+                首次使用・建立報帳帳號
+              </button>
+            </div>
+
+            <!-- 報帳人登入表單 -->
+            <form id="form-member-login" onsubmit="handleMemberLogin(event)" class="p-6 space-y-4">
+              <div>
+                <label for="login-email" class="block text-sm font-semibold text-navy-900 mb-1.5">常用信箱 (Email)</label>
+                <input type="email" id="login-email" required autocomplete="email" placeholder="註冊時填寫的常用信箱"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+              </div>
+              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                  <label for="login-password" class="block text-sm font-semibold text-navy-900">密碼</label>
+                  <button type="button" onclick="openForgotPasswordModal()"
+                    class="text-xs font-semibold text-navy-700 hover:text-navy-950 underline underline-offset-2 transition cursor-pointer">
+                    忘記密碼？
+                  </button>
+                </div>
+                <input type="password" id="login-password" required autocomplete="current-password" placeholder="請輸入密碼"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+              </div>
+              <button type="submit"
+                class="w-full py-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-slate-100 font-semibold text-sm shadow-sm transition cursor-pointer disabled:opacity-60">
+                登入報帳系統
+              </button>
+            </form>
+
+            <!-- 報帳人首次註冊表單 -->
+            <form id="form-member-register" onsubmit="handleMemberRegister(event)" class="p-6 space-y-4 hidden">
+              <div class="bg-slate-200/60 rounded-xl p-3 text-xs text-navy-900 border border-slate-300 leading-relaxed">
+                首次使用請填寫您的<strong>部門、職位、姓名、常用信箱</strong>，並設定<strong>至少 8 個字元的密碼</strong>。之後以常用信箱和密碼登入。
+                請不要使用和其他網站相同的密碼。
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label for="reg-department" class="block text-sm font-semibold text-navy-900 mb-1">部門 <span class="text-red-700">*</span></label>
+                  <select id="reg-department" required onchange="onRegisterDepartmentChange()"
+                    class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-slate-500">
+                    <option value="">請選擇部門 / 單位</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="reg-position" class="block text-sm font-semibold text-navy-900 mb-1">職位 <span class="text-red-700">*</span></label>
+                  <select id="reg-position" required
+                    class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-slate-500">
+                    <option value="">請先選擇部門 / 單位</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label for="reg-fullname" class="block text-sm font-semibold text-navy-900 mb-1">真實姓名 <span class="text-red-700">*</span></label>
+                  <input type="text" id="reg-fullname" required maxlength="50" autocomplete="name" placeholder="請輸入您的中文全名"
+                    class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+                </div>
+                <div>
+                  <label for="reg-email" class="block text-sm font-semibold text-navy-900 mb-1">常用信箱 (Email) <span class="text-red-700">*</span></label>
+                  <input type="email" id="reg-email" required autocomplete="email" placeholder="example@g.nccu.edu.tw"
+                    class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label for="reg-password" class="block text-sm font-semibold text-navy-900 mb-1">設定密碼 <span class="text-red-700">*</span></label>
+                  <input type="password" id="reg-password" required minlength="8" maxlength="72" autocomplete="new-password" placeholder="至少 8 個字元"
+                    class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+                </div>
+                <div>
+                  <label for="reg-password-confirm" class="block text-sm font-semibold text-navy-900 mb-1">再次輸入密碼 <span class="text-red-700">*</span></label>
+                  <input type="password" id="reg-password-confirm" required minlength="8" maxlength="72" autocomplete="new-password" placeholder="請再輸入一次密碼"
+                    class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+                </div>
+              </div>
+
+              <button type="submit"
+                class="w-full py-3 rounded-xl bg-navy-800 hover:bg-navy-700 text-slate-100 font-semibold text-sm shadow-sm transition cursor-pointer disabled:opacity-60">
+                完成註冊並自動登入
+              </button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 前台：報帳人操作介面 -->
+      <section id="member-dashboard" class="hidden space-y-6 fade-in">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="bg-slate-50 rounded-2xl p-5 shadow-sm border border-slate-300/80">
+            <div class="text-xs font-semibold text-slate-500 mb-1">報帳人基本資料</div>
+            <div class="text-lg font-bold text-navy-900" id="mem-card-info">-</div>
+            <div class="mt-1.5 text-xs text-slate-600 flex items-center gap-1.5">
+              <span class="font-semibold text-navy-800">通知信箱：</span>
+              <span id="mem-card-email" class="font-mono text-slate-700 break-all">-</span>
+            </div>
+            <button type="button" onclick="openChangePasswordModal()"
+              class="mt-2.5 text-xs font-semibold text-navy-700 hover:text-navy-950 underline underline-offset-2 cursor-pointer">
+              修改我的密碼
+            </button>
+          </div>
+
+          <div class="bg-slate-50 rounded-2xl p-5 shadow-sm border border-slate-300/80">
+            <div class="text-xs font-semibold text-slate-500 mb-1">目前開放可選報帳日</div>
+            <div id="mem-available-dates-summary" class="text-sm font-bold text-navy-900 mt-1 leading-relaxed"></div>
+          </div>
+
+          <div class="bg-navy-900 text-slate-100 rounded-2xl p-5 shadow-sm border border-navy-800">
+            <div class="text-xs font-semibold text-slate-300 mb-1">本週截止鎖定規則</div>
+            <div id="mem-deadline-countdown" class="text-sm font-medium text-white mt-1 leading-relaxed"></div>
+          </div>
+        </div>
+
+        <!-- 報帳登記表單 -->
+        <div class="bg-slate-50 rounded-2xl shadow-sm border border-slate-300/80 overflow-hidden">
+          <div class="bg-navy-900 text-slate-100 px-6 py-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base sm:text-lg font-bold">新增報帳申請單</h2>
+              <p class="text-xs text-slate-300/80">送出後系統將寄送確認信至您的常用信箱，並即時同步至財務部管理後台。</p>
+            </div>
+            <span class="text-xs px-3 py-1 rounded-full bg-slate-700/70 text-slate-200 border border-slate-500/40">
+              必填欄位請完整填寫
+            </span>
+          </div>
+
+          <form id="reimbursement-form" onsubmit="handleReimbursementSubmit(event)" class="p-6 space-y-5">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div>
+                <label for="f-date" class="block text-sm font-semibold text-navy-900 mb-1.5">1. 報帳日期 <span class="text-red-700">*</span></label>
+                <select id="f-date" required onchange="onReimbursementDateChange()"
+                  class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-slate-500">
+                </select>
+                <p class="text-xs text-slate-500 mt-1" id="f-date-hint">僅顯示學期內尚未逾週日 23:59 截止之報帳日</p>
+              </div>
+
+              <div>
+                <label for="f-time" class="block text-sm font-semibold text-navy-900 mb-1.5">2. 實際到達報帳時間 <span class="text-red-700">*</span></label>
+                <input type="time" id="f-time" required value="19:00"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+                <p class="text-xs text-slate-600 font-medium mt-1" id="f-time-hint">限定時段：19:00 - 21:00</p>
+              </div>
+
+              <div>
+                <label for="f-payee" class="block text-sm font-semibold text-navy-900 mb-1.5">3. 實際領錢人 <span class="text-red-700">*</span></label>
+                <input type="text" id="f-payee" required maxlength="50" placeholder="請填寫實際領款人姓名"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div>
+                <label for="f-department" class="block text-sm font-semibold text-navy-900 mb-1.5">4. 部門別 <span class="text-red-700">*</span></label>
+                <select id="f-department" required
+                  class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-slate-500">
+                </select>
+              </div>
+
+              <div>
+                <label for="f-cat-1" class="block text-sm font-semibold text-navy-900 mb-1.5">5. 類款科目 <span class="text-red-700">*</span></label>
+                <div class="grid grid-cols-4 gap-2" id="category-code-boxes">
+                  <input type="text" id="f-cat-1" maxlength="2" inputmode="numeric" required placeholder="00" aria-label="類款科目第 1 格"
+                    oninput="handleCategoryBoxInput(this, 1)" onkeydown="handleCategoryBoxKeydown(event, 1)"
+                    class="w-full text-center font-mono font-bold text-base rounded-xl border border-slate-300 bg-white py-2 text-navy-900 focus:outline-none focus:ring-2 focus:ring-slate-500" />
+                  <input type="text" id="f-cat-2" maxlength="2" required placeholder="00/R" aria-label="類款科目第 2 格"
+                    oninput="handleCategoryBoxInput(this, 2)" onkeydown="handleCategoryBoxKeydown(event, 2)"
+                    class="w-full text-center font-mono font-bold text-base rounded-xl border border-slate-400 bg-slate-100 py-2 text-navy-900 focus:outline-none focus:ring-2 focus:ring-slate-500 focus:bg-white" />
+                  <input type="text" id="f-cat-3" maxlength="2" inputmode="numeric" required placeholder="00" aria-label="類款科目第 3 格"
+                    oninput="handleCategoryBoxInput(this, 3)" onkeydown="handleCategoryBoxKeydown(event, 3)"
+                    class="w-full text-center font-mono font-bold text-base rounded-xl border border-slate-300 bg-white py-2 text-navy-900 focus:outline-none focus:ring-2 focus:ring-slate-500" />
+                  <input type="text" id="f-cat-4" maxlength="2" inputmode="numeric" required placeholder="00" aria-label="類款科目第 4 格"
+                    oninput="handleCategoryBoxInput(this, 4)" onkeydown="handleCategoryBoxKeydown(event, 4)"
+                    class="w-full text-center font-mono font-bold text-base rounded-xl border border-slate-300 bg-white py-2 text-navy-900 focus:outline-none focus:ring-2 focus:ring-slate-500" />
+                </div>
+                <p class="text-xs text-slate-500 mt-1">每格可填 1～2 位數字；第 2 格可填 1～2 位數字或 R</p>
+              </div>
+
+              <div>
+                <label for="f-account-name" class="block text-sm font-semibold text-navy-900 mb-1.5">6. 科目名稱 <span class="text-red-700">*</span></label>
+                <input type="text" id="f-account-name" required maxlength="100" placeholder="例如：文具與常務用品、第一預備金"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div>
+                <span class="block text-sm font-semibold text-navy-900 mb-1.5">7. 收入或支出 <span class="text-red-700">*</span></span>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <label class="cursor-pointer">
+                    <input type="radio" name="f-flow-type" value="支出" checked class="peer sr-only" />
+                    <div class="text-center py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-600 peer-checked:bg-red-900 peer-checked:text-white peer-checked:border-red-900 peer-focus-visible:ring-2 peer-focus-visible:ring-slate-500 transition">
+                      支出
+                    </div>
+                  </label>
+                  <label class="cursor-pointer">
+                    <input type="radio" name="f-flow-type" value="收入" class="peer sr-only" />
+                    <div class="text-center py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-600 peer-checked:bg-emerald-800 peer-checked:text-white peer-checked:border-emerald-800 peer-focus-visible:ring-2 peer-focus-visible:ring-slate-500 transition">
+                      收入
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <label for="f-method" class="block text-sm font-semibold text-navy-900 mb-1.5">8. 報帳方式 <span class="text-red-700">*</span></label>
+                <select id="f-method" required
+                  class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-slate-500">
+                  <option value="預先登記">預先登記</option>
+                  <option value="事後報帳">事後報帳</option>
+                  <option value="匯款">匯款</option>
+                </select>
+              </div>
+
+              <div>
+                <label for="f-amount" class="block text-sm font-semibold text-navy-900 mb-1.5">9. 報帳金額 (NT$) <span class="text-red-700">*</span></label>
+                <input type="number" id="f-amount" required min="1" max="100000000" step="1" placeholder="請輸入新台幣金額"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-slate-500" />
+              </div>
+            </div>
+
+            <div class="pt-2 flex flex-wrap items-center justify-end gap-3 border-t border-slate-200">
+              <button type="button" onclick="resetReimbursementForm()"
+                class="px-5 py-2.5 rounded-xl border border-slate-300 bg-white text-navy-800 hover:bg-slate-100 text-sm font-semibold transition cursor-pointer">
+                清除重填
+              </button>
+              <button type="submit" id="submit-reimbursement-btn"
+                class="px-6 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-slate-100 text-sm font-bold shadow-sm transition cursor-pointer disabled:opacity-60">
+                確認送出報帳登記
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- 我的報帳紀錄列表 -->
+        <div class="bg-slate-50 rounded-2xl shadow-sm border border-slate-300/80 overflow-hidden">
+          <div class="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="font-bold text-navy-900 text-base">我的報帳紀錄與核銷進度</h3>
+              <p class="text-xs text-slate-500 mt-0.5">財務部核銷完成後，下方「實際金額」與「報帳狀態」會同步顯示為已完成報帳。</p>
+            </div>
+            <span id="my-records-count" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-200 text-navy-900">0 筆紀錄</span>
+          </div>
+          <div class="overflow-x-auto custom-scrollbar">
+            <table class="w-full text-left border-collapse text-sm whitespace-nowrap">
+              <thead>
+                <tr class="bg-slate-200/70 text-navy-900 border-b border-slate-300/80 text-xs uppercase">
+                  <th class="py-3 px-4 font-bold">報帳日期</th>
+                  <th class="py-3 px-4 font-bold">到達時間</th>
+                  <th class="py-3 px-4 font-bold">實際領錢人</th>
+                  <th class="py-3 px-4 font-bold">部門 / 類款與科目</th>
+                  <th class="py-3 px-4 font-bold">收支 / 方式</th>
+                  <th class="py-3 px-4 font-bold text-right">報帳金額</th>
+                  <th class="py-3 px-4 font-bold text-right bg-slate-300/50 text-navy-950">實際金額 (財務核定)</th>
+                  <th class="py-3 px-4 font-bold text-center bg-slate-300/50 text-navy-950">報帳狀態</th>
+                  <th class="py-3 px-4 font-bold text-center bg-slate-200 text-navy-900">取消報帳</th>
+                </tr>
+              </thead>
+              <tbody id="my-records-tbody" class="divide-y divide-slate-200 bg-white"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!--                     B 區：財務部專屬管理後台                           -->
+    <!-- ===================================================================== -->
+    <div id="admin-portal-container" class="hidden">
+
+      <!-- 1. 財務部後台登入頁 -->
+      <section id="admin-auth-section" class="fade-in max-w-md mx-auto mt-4">
+        <div class="bg-navy-900 text-slate-100 rounded-2xl shadow-xl border border-navy-700 p-7">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-700/70 text-slate-200 border border-slate-500/40 text-xs font-semibold mb-4">
+            僅限學生會財務部內部登入
+          </div>
+          <h2 class="text-xl font-bold text-slate-100 mb-2">學生會財務部後台驗證</h2>
+          <p class="text-xs text-slate-300/80 leading-relaxed mb-4">
+            請使用<strong class="text-slate-100">已開通財務部管理權限</strong>的報帳帳號登入，登入後可檢視所有前台送出的報帳單並進行核銷。管理權限由財務部在後台「人員與例會權限管理」開通。
+          </p>
+          <p id="admin-auth-notice" class="hidden text-xs text-amber-200 bg-amber-950/60 border border-amber-700/50 rounded-xl px-3 py-2 mb-4"></p>
+
+          <form onsubmit="handleAdminLogin(event)" class="space-y-4">
+            <div>
+              <label for="admin-email-input" class="block text-xs font-semibold text-slate-200 mb-1.5">管理員信箱</label>
+              <input type="email" id="admin-email-input" required autocomplete="email"
+                class="w-full rounded-xl bg-navy-800 border border-navy-700 px-4 py-2.5 text-sm text-white focus:outline-none focus:border-slate-400" />
+            </div>
+            <div>
+              <label for="admin-pass-input" class="block text-xs font-semibold text-slate-200 mb-1.5">密碼</label>
+              <input type="password" id="admin-pass-input" required autocomplete="current-password"
+                class="w-full rounded-xl bg-navy-800 border border-navy-700 px-4 py-2.5 text-sm text-white focus:outline-none focus:border-slate-400" />
+            </div>
+            <button type="submit"
+              class="w-full py-3 rounded-xl bg-slate-600 hover:bg-slate-500 text-white font-bold text-sm shadow-md transition cursor-pointer disabled:opacity-60">
+              登入財務部管理後台
+            </button>
+          </form>
+        </div>
+      </section>
+
+      <!-- 2. 財務部管理後台主儀表板 -->
+      <section id="admin-dashboard" class="hidden space-y-6 fade-in">
+        <div class="bg-slate-50 rounded-2xl p-2 shadow-sm border border-slate-300/80 flex flex-wrap gap-2">
+          <button type="button" onclick="switchAdminTab('records')" id="admin-tab-btn-records"
+            class="flex-1 sm:flex-none px-5 py-2.5 rounded-xl text-sm font-bold bg-navy-900 text-slate-100 transition cursor-pointer">
+            📊 報帳總表與核銷管理
+          </button>
+          <button type="button" onclick="switchAdminTab('permissions')" id="admin-tab-btn-permissions"
+            class="flex-1 sm:flex-none px-5 py-2.5 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">
+            🔑 人員與例會權限管理
+          </button>
+          <button type="button" onclick="switchAdminTab('settings')" id="admin-tab-btn-settings"
+            class="flex-1 sm:flex-none px-5 py-2.5 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">
+            ⚙️ 學期與報帳時段設定
+          </button>
+          <button type="button" onclick="switchAdminTab('email')" id="admin-tab-btn-email"
+            class="flex-1 sm:flex-none px-5 py-2.5 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">
+            ✉️ 系統寄信紀錄中心
+          </button>
+        </div>
+
+        <!-- 子分頁 A：報帳總表與核銷管理 -->
+        <div id="admin-panel-records" class="space-y-5">
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-slate-50 p-4 rounded-2xl border border-slate-300/80 shadow-sm">
+              <div class="text-xs text-slate-500 font-semibold">有效報帳筆數</div>
+              <div class="text-2xl font-bold text-navy-900 mt-1" id="stat-total-count">0</div>
+            </div>
+            <div class="bg-slate-50 p-4 rounded-2xl border border-slate-300/80 shadow-sm">
+              <div class="text-xs text-slate-500 font-semibold">有效申請支出總額</div>
+              <div class="text-2xl font-bold text-red-800 mt-1" id="stat-expense-sum">NT$ 0</div>
+            </div>
+            <div class="bg-slate-50 p-4 rounded-2xl border border-slate-300/80 shadow-sm">
+              <div class="text-xs text-slate-500 font-semibold">已核銷實際金額總計</div>
+              <div class="text-2xl font-bold text-navy-800 mt-1" id="stat-actual-sum">NT$ 0</div>
+            </div>
+            <div class="bg-slate-50 p-4 rounded-2xl border border-slate-300/80 shadow-sm">
+              <div class="text-xs text-slate-500 font-semibold">完成核銷進度（有效單）</div>
+              <div class="text-2xl font-bold text-slate-700 mt-1" id="stat-completed-ratio">0 / 0</div>
+            </div>
+          </div>
+
+          <div class="bg-slate-50 rounded-2xl p-4 shadow-sm border border-slate-300/80 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-3">
+              <select id="filter-date" onchange="renderAdminTable()" aria-label="篩選報帳日期"
+                class="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-navy-900 bg-white">
+                <option value="ALL">所有報帳日期</option>
+              </select>
+              <select id="filter-dept" onchange="renderAdminTable()" aria-label="篩選部門"
+                class="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-navy-900 bg-white">
+                <option value="ALL">所有部門</option>
+              </select>
+              <select id="filter-status" onchange="renderAdminTable()" aria-label="篩選單據狀態"
+                class="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-navy-900 bg-white">
+                <option value="ALL">全部單據狀態</option>
+                <option value="VALID">僅顯示有效單據</option>
+                <option value="COMPLETED">已完成報帳</option>
+                <option value="PENDING">未完成報帳（有效）</option>
+                <option value="CANCELLED">已取消（無效）</option>
+              </select>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="openWeeklyEmailModal()"
+                class="px-3.5 py-2 rounded-xl bg-navy-800 hover:bg-navy-700 text-slate-100 text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-60">
+                ✉️ 立即彙整寄信至 nccusafd@gmail.com
+              </button>
+              <button type="button" onclick="exportRecordsToCSV()"
+                class="px-3.5 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-slate-100 text-xs font-bold shadow-sm transition cursor-pointer">
+                📥 匯出 CSV 報表
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-300/80 overflow-hidden">
+            <div class="overflow-x-auto custom-scrollbar">
+              <table class="w-full text-left border-collapse text-xs sm:text-sm whitespace-nowrap">
+                <thead>
+                  <tr class="bg-navy-900 text-slate-100 border-b border-navy-800 text-xs">
+                    <th class="py-3.5 px-3 font-semibold">報帳日期</th>
+                    <th class="py-3.5 px-3 font-semibold">到達時間</th>
+                    <th class="py-3.5 px-3 font-semibold">填報人 / 信箱</th>
+                    <th class="py-3.5 px-3 font-semibold">實際領錢人</th>
+                    <th class="py-3.5 px-3 font-semibold">部門別</th>
+                    <th class="py-3.5 px-3 font-semibold">類款科目</th>
+                    <th class="py-3.5 px-3 font-semibold">科目名稱</th>
+                    <th class="py-3.5 px-3 font-semibold">收支</th>
+                    <th class="py-3.5 px-3 font-semibold">報帳方式</th>
+                    <th class="py-3.5 px-3 font-semibold text-right">報帳金額</th>
+                    <th class="py-3.5 px-3 font-bold text-right bg-navy-800 text-slate-100">實際金額 (財務填寫)</th>
+                    <th class="py-3.5 px-3 font-bold text-center bg-navy-700 text-slate-100">是否報帳完成 / 狀態</th>
+                    <th class="py-3.5 px-3 font-bold text-center bg-navy-950 text-slate-200">刪除資料</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-records-tbody" class="divide-y divide-slate-200"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- 子分頁 B：人員與例會權限管理 -->
+        <div id="admin-panel-permissions" class="hidden bg-slate-50 rounded-2xl shadow-sm border border-slate-300/80 overflow-hidden">
+          <div class="px-6 py-4 bg-navy-900 text-slate-100">
+            <h3 class="font-bold text-base">幹事會成員與議員帳號權限管理</h3>
+            <p class="text-xs text-slate-300/80 mt-0.5">
+              系統預設「部長」開啟例會報帳權限（前台不顯示提示）；財務部可隨時為任意成員開啟／關閉例會報帳權限、開通其他財務部成員的管理權限，或替忘記密碼的成員重設密碼。
+            </p>
+          </div>
+          <div class="overflow-x-auto custom-scrollbar">
+            <table class="w-full text-left border-collapse text-sm bg-white">
+              <thead>
+                <tr class="bg-slate-200/70 text-navy-900 border-b border-slate-300/80 text-xs">
+                  <th class="py-3.5 px-5 font-bold">姓名</th>
+                  <th class="py-3.5 px-5 font-bold">常用信箱</th>
+                  <th class="py-3.5 px-5 font-bold">部門</th>
+                  <th class="py-3.5 px-5 font-bold">職位</th>
+                  <th class="py-3.5 px-5 font-bold text-center">特別報帳權限</th>
+                  <th class="py-3.5 px-5 font-bold text-center">財務部管理權限</th>
+                  <th class="py-3.5 px-5 font-bold text-center">重設密碼</th>
+                  <th class="py-3.5 px-5 font-bold text-center">刪除人員</th>
+                </tr>
+              </thead>
+              <tbody id="admin-users-tbody" class="divide-y divide-slate-200"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 子分頁 C：學期與報帳時段設定 -->
+        <div id="admin-panel-settings" class="hidden bg-slate-50 rounded-2xl shadow-sm border border-slate-300/80 overflow-hidden">
+          <div class="px-6 py-4 bg-navy-900 text-slate-100">
+            <h3 class="font-bold text-base">學期區間與每週報帳時間設定（跨學期沿用）</h3>
+            <p class="text-xs text-slate-300/80 mt-0.5">
+              每學期可隨時調整學期起訖日與固定報帳星期、時段，儲存後前台可選報帳日期與到達時間限制將立即同步更新。
+            </p>
+          </div>
+
+          <form onsubmit="handleSaveSettings(event)" class="p-6 space-y-6">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div>
+                <label for="set-semester-name" class="block text-sm font-semibold text-navy-900 mb-1.5">學年度與學期名稱</label>
+                <input type="text" id="set-semester-name" required maxlength="50"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+              </div>
+              <div>
+                <label for="set-start-date" class="block text-sm font-semibold text-navy-900 mb-1.5">學期開始日期</label>
+                <input type="date" id="set-start-date" required
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+              </div>
+              <div>
+                <label for="set-end-date" class="block text-sm font-semibold text-navy-900 mb-1.5">學期結束日期（截止日）</label>
+                <input type="date" id="set-end-date" required
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+              </div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-slate-200/60 border border-slate-300 space-y-4">
+              <h4 class="font-bold text-navy-900 text-sm">一般成員固定報帳時段設定</h4>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label for="set-regular-day" class="block text-xs font-semibold text-slate-600 mb-1">固定報帳星期</label>
+                  <select id="set-regular-day" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm bg-white">
+                    <option value="1">每週一</option>
+                    <option value="2">每週二</option>
+                    <option value="3">每週三</option>
+                    <option value="4">每週四</option>
+                    <option value="5">每週五</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="set-regular-start" class="block text-xs font-semibold text-slate-600 mb-1">開始時間</label>
+                  <input type="time" id="set-regular-start" required class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm bg-white" />
+                </div>
+                <div>
+                  <label for="set-regular-end" class="block text-xs font-semibold text-slate-600 mb-1">結束時間</label>
+                  <input type="time" id="set-regular-end" required class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm bg-white" />
+                </div>
+              </div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-slate-200/40 border border-slate-300 space-y-4">
+              <h4 class="font-bold text-navy-900 text-sm">例會授權人員固定報帳時段設定（低調權限）</h4>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label for="set-special-day" class="block text-xs font-semibold text-slate-600 mb-1">授權報帳星期</label>
+                  <select id="set-special-day" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm bg-white">
+                    <option value="1">每週一</option>
+                    <option value="2">每週二</option>
+                    <option value="3">每週三</option>
+                    <option value="4">每週四</option>
+                    <option value="5">每週五</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="set-special-start" class="block text-xs font-semibold text-slate-600 mb-1">開始時間</label>
+                  <input type="time" id="set-special-start" required class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm bg-white" />
+                </div>
+                <div>
+                  <label for="set-special-end" class="block text-xs font-semibold text-slate-600 mb-1">結束時間</label>
+                  <input type="time" id="set-special-end" required class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm bg-white" />
+                </div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <button type="button" onclick="applyNextSemesterPreset()"
+                class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-navy-800 text-xs font-bold cursor-pointer">
+                套用下學期（115-2）範例設定
+              </button>
+              <button type="submit"
+                class="px-6 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-slate-100 text-sm font-bold shadow-sm cursor-pointer disabled:opacity-60">
+                儲存學期與報帳時間設定
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- 子分頁 D：寄信紀錄中心 -->
+        <div id="admin-panel-email" class="hidden bg-slate-50 rounded-2xl shadow-sm border border-slate-300/80 p-6 space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-300 pb-4">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="font-bold text-navy-900 text-base">系統寄信紀錄中心</h3>
+                <span id="email-quota-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-navy-800 text-slate-100 border border-navy-700">
+                  ● 學生會 Gmail 寄出
+                </span>
+              </div>
+              <p class="text-xs text-slate-500 mt-1 leading-relaxed">
+                送出報帳時自動寄確認信給申請人；取消報帳時同時通知 <strong class="text-navy-900">nccusafd@gmail.com</strong> 與申請人。信件會先排入佇列，由學生會 Gmail 寄出（每 5 分鐘一輪，每天有寄送上限）。<br>
+                若一直顯示「排隊中」，代表 Gmail 授權還沒完成；顯示「寄送失敗」可以按「重新寄送失敗的信」。
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="retryFailedEmails()"
+                class="px-3.5 py-2.5 rounded-xl border border-slate-400 bg-white text-navy-900 hover:bg-slate-100 text-xs font-bold cursor-pointer disabled:opacity-60">
+                重新寄送失敗的信
+              </button>
+              <button type="button" onclick="sendTestRealEmail()"
+                class="px-3.5 py-2.5 rounded-xl border border-slate-400 bg-white text-navy-900 hover:bg-slate-100 text-xs font-bold cursor-pointer disabled:opacity-60">
+                發送測試信至 nccusafd@gmail.com
+              </button>
+              <button type="button" onclick="openWeeklyEmailModal()"
+                class="px-4 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-slate-100 text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-60">
+                手動彙整目前總表寄至 nccusafd@gmail.com
+              </button>
+            </div>
+          </div>
+
+          <div id="email-logs-list" class="space-y-3"></div>
+        </div>
+      </section>
+    </div>
+
+  </main>
+
+  <!-- 忘記密碼與重設密碼 Modal -->
+  <div id="forgot-password-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-navy-950/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="forgot-title">
+    <div class="bg-slate-50 rounded-2xl shadow-2xl border border-slate-300 max-w-md w-full overflow-hidden fade-in">
+      <div class="bg-navy-900 text-slate-100 px-6 py-4 flex items-center justify-between">
+        <h3 id="forgot-title" class="font-bold text-base">忘記密碼｜重設登入密碼</h3>
+        <button type="button" onclick="closeModal('forgot-password-modal')" aria-label="關閉" class="text-slate-300 hover:text-white text-xl font-bold px-2 cursor-pointer">&times;</button>
+      </div>
+      <div class="p-6 space-y-4">
+        <div id="forgot-step-1" class="space-y-4">
+          <p class="text-xs text-slate-600 leading-relaxed">
+            請輸入您建立報帳帳號時填寫的<strong>電子信箱 (Email)</strong>，系統將寄送一封包含<strong>6 位數安全驗證碼</strong>的郵件給您。若一直收不到信，請直接聯繫財務部協助重設密碼。
+          </p>
+          <div>
+            <label for="forgot-email-input" class="block text-xs font-bold text-navy-900 mb-1.5">註冊電子信箱 <span class="text-red-700">*</span></label>
+            <input type="email" id="forgot-email-input" autocomplete="email" placeholder="請輸入註冊時填寫的 Email"
+              class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+          </div>
+          <div class="flex items-center justify-end gap-2 pt-1">
+            <button type="button" onclick="closeModal('forgot-password-modal')"
+              class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-navy-800 text-xs font-bold cursor-pointer">
+              取消
+            </button>
+            <button type="button" id="forgot-send-btn" onclick="sendPasswordResetEmail()"
+              class="px-5 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-slate-100 text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60">
+              寄送安全驗證碼
+            </button>
+          </div>
+        </div>
+
+        <div id="forgot-step-2" class="hidden space-y-4">
+          <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 space-y-1">
+            <div class="font-bold">✓ 已送出驗證碼寄送要求</div>
+            <p>若此信箱已註冊，請至信箱查收 6 位數安全驗證碼（15 分鐘內有效），並於下方輸入驗證碼與新密碼（信箱：<span id="reset-target-email" class="font-mono font-bold"></span>）。</p>
+          </div>
+          <div>
+            <label for="reset-token-input" class="block text-xs font-bold text-navy-900 mb-1">安全驗證碼 <span class="text-red-700">*</span></label>
+            <input type="text" id="reset-token-input" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="請輸入 6 位數驗證碼"
+              class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-mono font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-slate-500" />
+          </div>
+          <div>
+            <label for="reset-new-password" class="block text-xs font-bold text-navy-900 mb-1">設定新密碼 <span class="text-red-700">*</span></label>
+            <input type="password" id="reset-new-password" autocomplete="new-password" placeholder="至少 8 個字元"
+              class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+          </div>
+          <div>
+            <label for="reset-confirm-password" class="block text-xs font-bold text-navy-900 mb-1">再次確認新密碼 <span class="text-red-700">*</span></label>
+            <input type="password" id="reset-confirm-password" autocomplete="new-password" placeholder="請再次輸入新密碼"
+              class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+          </div>
+          <div class="flex items-center justify-end gap-2 pt-1">
+            <button type="button" onclick="closeModal('forgot-password-modal')"
+              class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-navy-800 text-xs font-bold cursor-pointer">
+              取消
+            </button>
+            <button type="button" id="forgot-confirm-btn" onclick="confirmPasswordReset()"
+              class="px-5 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-slate-100 text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60">
+              儲存新密碼並返回登入
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 使用者前台：取消報帳確認 Modal -->
+  <div id="cancel-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-navy-950/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="cancel-title">
+    <div class="bg-slate-50 rounded-2xl shadow-2xl border border-slate-300 max-w-md w-full overflow-hidden fade-in">
+      <div class="bg-red-950 text-slate-100 px-6 py-4 flex items-center justify-between">
+        <h3 id="cancel-title" class="font-bold text-base">確認取消此筆報帳申請？</h3>
+        <button type="button" onclick="closeModal('cancel-modal')" aria-label="關閉" class="text-slate-300 hover:text-white text-xl font-bold px-2 cursor-pointer">&times;</button>
+      </div>
+      <div class="p-6 space-y-4">
+        <div id="cancel-record-summary" class="text-xs text-slate-700 bg-white p-3.5 rounded-xl border border-slate-300 space-y-1"></div>
+        <div>
+          <label for="cancel-reason-input" class="block text-xs font-bold text-navy-900 mb-1.5">取消原因（選填）</label>
+          <input type="text" id="cancel-reason-input" maxlength="200" placeholder="例如：活動延期、金額有誤重填"
+            class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-slate-500" />
+        </div>
+        <p class="text-xs text-slate-500">
+          確認取消後，此單據將標記為「已取消（無效）」，並寄信通知財務部（nccusafd@gmail.com）與您的常用信箱。
+        </p>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button type="button" onclick="closeModal('cancel-modal')"
+            class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-navy-800 text-xs font-bold cursor-pointer">
+            保留單據
+          </button>
+          <button type="button" id="cancel-confirm-btn" onclick="confirmCancelRecord()"
+            class="px-5 py-2 rounded-xl bg-red-900 hover:bg-red-800 text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60">
+            確認取消報帳並寄信通知
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 財務部後台：刪除報帳資料確認 Modal -->
+  <div id="admin-delete-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-navy-950/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="admin-delete-title">
+    <div class="bg-slate-50 rounded-2xl shadow-2xl border border-slate-300 max-w-md w-full overflow-hidden fade-in">
+      <div class="bg-red-950 text-slate-100 px-6 py-4 flex items-center justify-between">
+        <h3 id="admin-delete-title" class="font-bold text-base">確認永久刪除此筆報帳資料？</h3>
+        <button type="button" onclick="closeModal('admin-delete-modal')" aria-label="關閉" class="text-slate-300 hover:text-white text-xl font-bold px-2 cursor-pointer">&times;</button>
+      </div>
+      <div class="p-6 space-y-4">
+        <div class="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-950">
+          <p class="font-bold">⚠️ 注意：刪除後此筆報帳單據將從總表與前台紀錄中永久移除，無法復原！</p>
+        </div>
+        <div id="admin-delete-record-summary" class="text-xs text-slate-700 bg-white p-3 rounded-xl border border-slate-300 space-y-1"></div>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeModal('admin-delete-modal')"
+            class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-navy-800 hover:bg-slate-100 text-xs font-bold cursor-pointer">
+            取消保留
+          </button>
+          <button type="button" id="admin-delete-confirm-btn" onclick="confirmAdminDeleteRecord()"
+            class="px-5 py-2 rounded-xl bg-red-900 hover:bg-red-800 text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60">
+            確認永久刪除單據
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 財務部後台：刪除人員資料確認 Modal -->
+  <div id="admin-delete-user-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-navy-950/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="admin-delete-user-title">
+    <div class="bg-slate-50 rounded-2xl shadow-2xl border border-slate-300 max-w-md w-full overflow-hidden fade-in">
+      <div class="bg-red-950 text-slate-100 px-6 py-4 flex items-center justify-between">
+        <h3 id="admin-delete-user-title" class="font-bold text-base">確認永久刪除此筆人員帳號？</h3>
+        <button type="button" onclick="closeModal('admin-delete-user-modal')" aria-label="關閉" class="text-slate-300 hover:text-white text-xl font-bold px-2 cursor-pointer">&times;</button>
+      </div>
+      <div class="p-6 space-y-4">
+        <div class="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-950">
+          <p class="font-bold">⚠️ 注意：刪除後該人員帳號及其所有報帳單據資料將被永久移除（其職位名額亦會立即釋出），無法復原！</p>
+        </div>
+        <div id="admin-delete-user-summary" class="text-xs text-slate-700 bg-white p-3 rounded-xl border border-slate-300 space-y-1"></div>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeModal('admin-delete-user-modal')"
+            class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-navy-800 hover:bg-slate-100 text-xs font-bold cursor-pointer">
+            取消保留
+          </button>
+          <button type="button" id="admin-delete-user-confirm-btn" onclick="confirmAdminDeleteUser()"
+            class="px-5 py-2 rounded-xl bg-red-900 hover:bg-red-800 text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60">
+            確認永久刪除人員與資料
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 財務部後台：替成員重設密碼 Modal -->
+  <div id="admin-set-password-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-navy-950/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="admin-set-password-title">
+    <div class="bg-slate-50 rounded-2xl shadow-2xl border border-slate-300 max-w-md w-full overflow-hidden fade-in">
+      <div class="bg-navy-900 text-slate-100 px-6 py-4 flex items-center justify-between">
+        <h3 id="admin-set-password-title" class="font-bold text-base">替成員重設登入密碼</h3>
+        <button type="button" onclick="closeModal('admin-set-password-modal')" aria-label="關閉" class="text-slate-300 hover:text-white text-xl font-bold px-2 cursor-pointer">&times;</button>
+      </div>
+      <div class="p-6 space-y-4">
+        <div id="admin-set-password-summary" class="text-xs text-slate-700 bg-white p-3 rounded-xl border border-slate-300 space-y-1"></div>
+        <p class="text-xs text-slate-500 leading-relaxed">設定一組臨時密碼後，請當面或私訊告知本人，並請對方登入後點「修改我的密碼」改成自己的密碼。</p>
+        <div>
+          <label for="admin-new-password" class="block text-xs font-bold text-navy-900 mb-1">臨時密碼 <span class="text-red-700">*</span></label>
+          <input type="text" id="admin-new-password" autocomplete="off" placeholder="至少 8 個字元"
+            class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-slate-500" />
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button type="button" onclick="closeModal('admin-set-password-modal')"
+            class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-navy-800 text-xs font-bold cursor-pointer">
+            取消
+          </button>
+          <button type="button" id="admin-set-password-btn" onclick="confirmAdminSetPassword()"
+            class="px-5 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-slate-100 text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60">
+            儲存臨時密碼
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 使用者前台：修改自己的密碼 Modal -->
+  <div id="change-password-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-navy-950/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="change-password-title">
+    <div class="bg-slate-50 rounded-2xl shadow-2xl border border-slate-300 max-w-md w-full overflow-hidden fade-in">
+      <div class="bg-navy-900 text-slate-100 px-6 py-4 flex items-center justify-between">
+        <h3 id="change-password-title" class="font-bold text-base">修改我的密碼</h3>
+        <button type="button" onclick="closeModal('change-password-modal')" aria-label="關閉" class="text-slate-300 hover:text-white text-xl font-bold px-2 cursor-pointer">&times;</button>
+      </div>
+      <div class="p-6 space-y-4">
+        <div>
+          <label for="change-new-password" class="block text-xs font-bold text-navy-900 mb-1">新密碼 <span class="text-red-700">*</span></label>
+          <input type="password" id="change-new-password" autocomplete="new-password" placeholder="至少 8 個字元"
+            class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+        </div>
+        <div>
+          <label for="change-confirm-password" class="block text-xs font-bold text-navy-900 mb-1">再次輸入新密碼 <span class="text-red-700">*</span></label>
+          <input type="password" id="change-confirm-password" autocomplete="new-password" placeholder="請再次輸入新密碼"
+            class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500" />
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button type="button" onclick="closeModal('change-password-modal')"
+            class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-navy-800 text-xs font-bold cursor-pointer">
+            取消
+          </button>
+          <button type="button" id="change-password-btn" onclick="confirmChangePassword()"
+            class="px-5 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-slate-100 text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60">
+            儲存新密碼
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通用確認 Modal -->
+  <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-navy-950/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="bg-slate-50 rounded-2xl shadow-2xl border border-slate-300 max-w-md w-full overflow-hidden fade-in">
+      <div class="bg-navy-900 text-slate-100 px-6 py-4 flex items-center justify-between">
+        <h3 id="confirm-title" class="font-bold text-base">請確認</h3>
+        <button type="button" onclick="closeModal('confirm-modal')" aria-label="關閉" class="text-slate-300 hover:text-white text-xl font-bold px-2 cursor-pointer">&times;</button>
+      </div>
+      <div class="p-6 space-y-4">
+        <div id="confirm-body" class="text-sm text-slate-700 leading-relaxed"></div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button type="button" onclick="closeModal('confirm-modal')"
+            class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-navy-800 text-xs font-bold cursor-pointer">
+            取消
+          </button>
+          <button type="button" id="confirm-ok-btn"
+            class="px-5 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-slate-100 text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60">
+            確認
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 信件內容預覽 Modal -->
+  <div id="email-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-navy-950/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="modal-email-title">
+    <div class="bg-slate-50 rounded-2xl shadow-2xl border border-slate-300 max-w-2xl w-full overflow-hidden fade-in">
+      <div class="bg-navy-900 text-slate-100 px-6 py-4 flex items-center justify-between">
+        <div>
+          <span id="modal-email-badge" class="text-xs px-2 py-0.5 rounded bg-slate-300 text-navy-950 font-bold mr-2">系統寄信</span>
+          <h3 id="modal-email-title" class="inline font-bold text-base">寄信內容預覽</h3>
+        </div>
+        <button type="button" onclick="closeModal('email-modal')" aria-label="關閉" class="text-slate-300 hover:text-white text-xl font-bold px-2 cursor-pointer">&times;</button>
+      </div>
+      <div class="p-6 space-y-4">
+        <div class="bg-white rounded-xl border border-slate-300 p-3.5 text-xs space-y-1.5 text-slate-700">
+          <div><strong>收件信箱：</strong><span id="modal-email-recipient" class="font-mono text-navy-900"></span></div>
+          <div><strong>寄送時間：</strong><span id="modal-email-time" class="font-mono"></span></div>
+          <div><strong>寄送狀態：</strong><span id="modal-email-status" class="font-semibold"></span></div>
+          <div><strong>信件主旨：</strong><span id="modal-email-subject" class="font-bold text-navy-900"></span></div>
+        </div>
+        <div>
+          <label for="modal-email-body" class="block text-xs font-bold text-navy-900 mb-1">信件內文：</label>
+          <textarea id="modal-email-body" rows="8" readonly
+            class="w-full rounded-xl border border-slate-300 bg-white p-3.5 text-xs font-mono text-slate-800 focus:outline-none"></textarea>
+        </div>
+        <div class="flex items-center justify-end gap-2">
+          <button type="button" onclick="copyEmailBody()"
+            class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-navy-800 text-xs font-bold cursor-pointer">
+            複製信件內容
+          </button>
+          <button type="button" onclick="closeModal('email-modal')"
+            class="px-5 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-slate-100 text-xs font-bold cursor-pointer">
+            關閉視窗
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="bg-slate-50 border-t border-slate-300/80 py-4 text-center text-xs text-slate-500 mt-10">
+    國立政治大學學生會 財務部｜NCCUSA Department of Finance ・ 官方信箱：nccusafd@gmail.com
+  </footer>
+
+  <script src="assets/vendor/supabase.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>
