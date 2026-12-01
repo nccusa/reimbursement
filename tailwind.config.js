@@ -2,7 +2,7 @@
 // 色彩依「設計參考庫/02 設計原則」：一個強調色＋黑白灰。所有顏色都接 CSS 變數（src/input.css 的主題），換主題不用改 class。
 const v = (name) => `rgb(var(--c-${name}) / <alpha-value>)`;
 module.exports = {
-  content: ['./index.html', './assets/app.js', './assets/admin.js'],
+  content: ['./index.html', './assets/app.js', './assets/admin.js', './assets/forms.js'],
   // 狀態樣式由程式組出來（st-${狀態}），要手動保留
   safelist: ['st-submitted', 'st-approved', 'st-returned', 'st-done', 'st-cancelled', 'st-void'],
   theme: {

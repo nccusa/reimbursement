@@ -72,6 +72,44 @@
     const d = (sz * lineGap) / 2;
     return text(x, y - d, chars.slice(0, cut).join(''), { size: sz, anchor }) + text(x, y + d, chars.slice(cut).join(''), { size: sz, anchor });
   }
+  // 放進固定的方框（寬 maxW、高 maxH）：先縮字，放不下就自動斷成多行；真的太長才在最後加「…」
+  // box＝[上緣, 下緣]：斷成多行時改成在這一格裡垂直置中（單行仍然放在 yc）
+  function fitBox(x, yc, s, maxW, maxH, { size = 4.0, anchor = 'start', min = 2.2, box = null } = {}) {
+    s = String(s || '');
+    if (!s) return '';
+    if (box) maxH = Math.max(maxH, box[1] - box[0] - 1.2);
+    const chars = [...s];
+    const wrap = (sz) => {
+      const lines = [];
+      let cur = '';
+      let w = 0;
+      for (const ch of chars) {
+        const cw = textW(ch, sz);
+        if (w + cw > maxW && cur) { lines.push(cur); cur = ''; w = 0; }
+        cur += ch; w += cw;
+      }
+      if (cur) lines.push(cur);
+      return lines;
+    };
+    const draw = (lines, sz) => {
+      const lh = sz * 1.18;
+      const mid = box && lines.length > 1 ? (box[0] + box[1]) / 2 : yc;
+      const top = mid - ((lines.length - 1) * lh) / 2;
+      return lines.map((ln, i) => text(x, top + i * lh, ln, { size: sz, anchor })).join('');
+    };
+    // 先試一行（縮到 2.9mm 為止），還放不下才斷行
+    for (let sz = size; sz >= Math.max(2.9, min) - 1e-9; sz = Math.round((sz - 0.1) * 100) / 100) {
+      if (textW(s, sz) <= maxW) return text(x, yc, s, { size: sz, anchor });
+    }
+    for (let sz = size; sz >= min - 1e-9; sz = Math.round((sz - 0.1) * 100) / 100) {
+      const lines = wrap(sz);
+      if (lines.length * sz * 1.18 - 0.18 * sz <= maxH) return draw(lines, sz);
+    }
+    const n = Math.max(1, Math.floor((maxH + 0.18 * min) / (min * 1.18)));
+    const lines = wrap(min).slice(0, n);
+    lines[n - 1] = `${[...lines[n - 1]].slice(0, -1).join('')}…`;
+    return draw(lines, min);
+  }
   // 勾選框
   function checkbox(x, yc, on) {
     const s = 3.4;
@@ -93,7 +131,7 @@
     // 請款人、主辦單位、日期
     g += rect(0, 27.4, W, 24.5) + hline(40.8, 0, W) + vline(94.3, 27.4, 40.8);
     g += text(2.5, 31.3, '請款人：') + text(97.0, 31.3, '主辦單位：');
-    g += fit(20.2, 31.3, r0.payee, 72) + fit(118.6, 31.3, r0.department, W - 120);
+    g += fitBox(20.2, 31.3, r0.payee, 72, 5, { size: 4.23, box: [27.4, 40.8] }) + fitBox(118.6, 31.3, r0.department, W - 120, 5, { size: 4.23, box: [27.4, 40.8] });
     g += text(2.5, 44.5, '請款日期：中華民國') + text(56.1, 44.5, '年') + text(72.4, 44.5, '月') + text(89.2, 44.5, '日');
     g += text(48.3, 44.5, ry, { anchor: 'middle' }) + text(66.4, 44.5, rm, { anchor: 'middle' }) + text(82.9, 44.5, rd, { anchor: 'middle' });
     // 明細表
@@ -121,7 +159,7 @@
       const r = rows[i];
       if (!r) continue;
       String(r.category_code || '').split('-').slice(0, 4).forEach((p, k) => { g += fit(colC[k], yc, p, 9, { anchor: 'middle' }); });
-      g += fit(44.8, yc, r.account_name, 92, { twoLines: true });
+      g += fitBox(44.8, yc, r.account_name, 92, y2 - y1 - 1.6, { size: 4.23 });
       if (Number(r.amount)) g += text(W - 3.5, yc, num(r.amount), { anchor: 'end' });
     }
     // 總計
@@ -129,7 +167,7 @@
     g += text(1.5, ty, '總計') + text(44.7, ty, '新台幣') + text(66.8, ty, '萬') + text(79.8, ty, '仟') + text(92.7, ty, '佰')
       + text(105.7, ty, '拾') + text(115.8, ty, '元整(大寫)') + text(142.4, ty, '$');
     if (sum) {
-      [[62.1, 9], [75.4, 8.4], [88.35, 8.4], [101.3, 8.4], [112.85, 5.6]].forEach(([cx, w], k) => { g += fit(cx, ty, slots[k], w, { anchor: 'middle' }); });
+      [[62.1, 9], [75.4, 8.4], [88.35, 8.4], [101.3, 8.4], [112.85, 5.6]].forEach(([cx, w], k) => { g += fitBox(cx, ty, slots[k], w, 5, { size: 4.23, anchor: 'middle', box: [rowLines[5], totBottom] }); });
       g += text(W - 3.5, ty, num(sum), { anchor: 'end' });
     }
     // 類型
@@ -166,7 +204,7 @@
     g += text(W / 2, 25.1, '國立政治大學學生會收入憑證', { size: 8.4, anchor: 'middle', len: 104, weight: 700 });
     g += rect(0, 31.1, W, 19.7) + hline(42.8, 0, W) + vline(83.0, 31.1, 42.8);
     g += text(2.0, 36.95, '經手人：', { size: S }) + text(85.6, 36.95, '主辦單位：', { size: S });
-    g += fit(18.6, 36.95, r0.payee, 62, { size: S }) + fit(106.3, 36.95, r0.department, W - 108, { size: S });
+    g += fitBox(18.6, 36.95, r0.payee, 62, 10, { size: S }) + fitBox(106.3, 36.95, r0.department, W - 108, 10, { size: S });
     g += text(2.0, 46.8, '現金入庫日期：中華民國', { size: S }) + text(63.3, 46.8, '年', { size: S }) + text(83.0, 46.8, '月', { size: S }) + text(103.5, 46.8, '日', { size: S });
     g += text(54.6, 46.8, ry, { size: S, anchor: 'middle' }) + text(75.1, 46.8, rm, { size: S, anchor: 'middle' }) + text(95.3, 46.8, rd, { size: S, anchor: 'middle' });
     const top = 56.7;
@@ -185,16 +223,17 @@
       if (!r) continue;
       const b = window.RB.budgetById(r.budget_item_id);
       const bname = b ? b.name : r.account_name;
-      g += fit(1.6, yc - 2.2, r.category_code, 37, { size: 3.6 }) + fit(1.6, yc + 2.4, bname, 37, { size: 3.6 });
+      const rh = rowLines[i + 1] - rowLines[i];
+      g += fit(1.6, rowLines[i] + 2.6, r.category_code, 37, { size: 3.4 }) + fitBox(1.6, rowLines[i] + 2.6 + (rh - 2.6) / 2 + 0.6, bname, 37, rh - 5.6, { size: 3.4 });
       const memo = `${b && b.name === r.account_name ? '' : `${r.account_name}・`}${r.income_channel === 'transfer' ? '匯款' : '現金'}`;
-      g += fit(42.0, yc, memo, 80, { size: S, twoLines: true });
+      g += fitBox(42.0, yc, memo, 80, rh - 1.6, { size: S });
       if (Number(r.amount)) g += text(W - 3.5, yc, num(r.amount), { size: S, anchor: 'end' });
     }
     const ty = 132.65;
     g += text(1.7, ty, '總計（大寫）', { size: S }) + text(41.9, ty, '新台幣', { size: S }) + text(60.2, ty, '萬', { size: S }) + text(70.3, ty, '仟', { size: S })
       + text(80.3, ty, '佰', { size: S }) + text(90.2, ty, '拾', { size: S }) + text(100.6, ty, '元整', { size: S }) + text(127.5, ty, '$', { size: S });
     if (sum) {
-      [[57.05, 6.0], [67.25, 5.6], [77.3, 5.6], [87.25, 5.6], [97.4, 5.6]].forEach(([cx, w], k) => { g += fit(cx, ty, slots[k], w, { size: S, anchor: 'middle' }); });
+      [[57.05, 6.0], [67.25, 5.6], [77.3, 5.6], [87.25, 5.6], [97.4, 5.6]].forEach(([cx, w], k) => { g += fitBox(cx, ty, slots[k], w, 5, { size: S, anchor: 'middle', box: [rowLines[5], totB] }); });
       g += text(W - 3.5, ty, num(sum), { size: S, anchor: 'end' });
     }
     g += text(1.7, 145.25, '經手人簽名：', { size: S }) + text(84.6, 145.25, '主辦單位主管簽名：', { size: S });
@@ -223,7 +262,7 @@
     g += text(1.8, c(2), '收款人帳號：', { size: S }) + text(1.8, c(3), '收款人戶名：', { size: S });
     g += text(1.8, c(4), '匯款金額（大寫）：', { size: S }) + text(36.1, c(4), '新台幣', { size: S }) + text(67.0, c(4), '萬', { size: S }) + text(78.4, c(4), '仟', { size: S })
       + text(89.9, c(4), '佰', { size: S }) + text(100.4, c(4), '拾', { size: S }) + text(111.4, c(4), '元整', { size: S });
-    if (Number(r.amount)) [[57.4, 18], [74.65, 6.5], [86.1, 6.5], [97.1, 5.5], [107.85, 6.0]].forEach(([cx, w], k) => { g += fit(cx, c(4), slots[k], w, { size: S, anchor: 'middle' }); });
+    if (Number(r.amount)) [[57.4, 18], [74.65, 6.5], [86.1, 6.5], [97.1, 5.5], [107.85, 6.0]].forEach(([cx, w], k) => { g += fitBox(cx, c(4), slots[k], w, 6.5, { size: S, anchor: 'middle' }); });
     g += text(1.8, c(5), '匯款金額（阿拉伯數字）：$', { size: S }) + (Number(r.amount) ? text(52.0, c(5), num(r.amount), { size: S }) : '');
     g += text(1.8, c(6), '申請人簽名：', { size: S });
     g += text(1.8, c(7), '會計長簽名：', { size: S }) + text(84.3, c(7), '財務部部長簽名：', { size: S });
@@ -280,75 +319,115 @@
     await Promise.race([Promise.all(want.map((f) => document.fonts.load(f, chars).catch(() => {}))), new Promise((ok) => setTimeout(ok, 15000))]);
   }
 
-  /* ---------- 分張：讓申請人決定哪幾筆印在同一張 ---------- */
-  const docName = (r) => (r.kind === 'income' ? '收入憑證' : `報帳單・${{ reimburse: '事後報帳', advance: '預先支用', transfer: '轉帳申請' }[r.kind] || ''}`);
+  /* ---------- 列印預覽：先看到要印的單、可以調整分張，再按「列印」 ---------- */
+  const docName = (r) => (r.kind === 'income' ? '收入憑證' : `報帳單・${KIND_ZH[r.kind] || ''}`);
+  // LINE、FB、IG 等 App 內建的瀏覽器多半不能列印
+  const inAppBrowser = () => /\bLine\/|FBAN|FBAV|FB_IAB|Instagram|MicroMessenger|; wv\)/i.test(navigator.userAgent || '');
+
+  // 紙張設定直接換掉 @page（不靠具名頁面，舊版 Safari 也正確）
+  function setPage(kind) {
+    let st = document.getElementById('print-page');
+    if (!st) { st = document.createElement('style'); st.id = 'print-page'; document.head.appendChild(st); }
+    st.textContent = kind === 'forms' ? '@page { size: A4 portrait; margin: 0; }' : '@page { size: A4 landscape; margin: 12mm; }';
+  }
+  // 一定要在按鈕的點擊裡直接呼叫（中間不能先等網路），手機瀏覽器才不會擋掉列印
+  function printNow(html, kind) {
+    document.getElementById('print-area').innerHTML = html;
+    setPage(kind);
+    window.print();
+  }
+
   async function arrange(records) {
     const RB = window.RB;
-    const rows = printable(records);
-    if (!rows.length) { RB.toast('沒有可以列印的單（已取消、退件的不會印）', 'warn'); return; }
+    const rows = printable(records).map((r) => ({ ...r }));
+    if (!rows.length) { RB.toast('沒有可以列印的單（已取消、退件的不會印）', 'warn'); return false; }
+    const orig = new Map(rows.map((r) => [r.id, r.sheet_no || 1]));
     const groups = [];
     for (const r of rows) {
       let g = groups.find((x) => x.key === baseKey(r));
       if (!g) groups.push(g = { key: baseKey(r), items: [] });
       g.items.push(r);
     }
-    if (!groups.some((g) => g.items.length > 1)) { await print(rows); return; }
-    const sel = (r, n) => `<select class="input w-auto min-w-[7.5rem] py-1.5" id="sh-${esc(r.id)}" data-sheet-for="${esc(r.id)}" autocomplete="off">${
+    const multi = groups.filter((g) => g.items.length > 1);
+    const sel = (r, n) => `<select class="input w-auto min-w-[7.5rem]" id="sh-${esc(r.id)}" data-sheet-for="${esc(r.id)}" autocomplete="off">${
       Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${(r.sheet_no || 1) === i + 1 ? 'selected' : ''}>第 ${i + 1} 張</option>`).join('')}</select>`;
-    const body = `<p class="text-ink-2">同一張只能放同一個領錢人、同部門、同類型的單，一張最多 5 筆。選好每一筆要印在第幾張，系統就照這樣產生，到會辦印出來、本人簽名就可以核銷。</p>
-      ${groups.map((g, gi) => {
-        const r0 = g.items[0];
-        return `<section class="space-y-2" data-group="${gi}">
-          <h3 class="font-bold">${esc(docName(r0))}<span class="font-normal text-ink-2">・${RB.fmtDay(r0.reimbursement_date)}・領錢人 ${esc(r0.payee)}・${esc(r0.department)}</span></h3>
-          <div class="ls">${g.items.map((r) => `<div class="px-3 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <span class="min-w-0"><span class="block font-semibold break-words">${esc(r.account_name)}</span>
-              <span class="text-[15px] text-ink-2 tabular-nums">${esc(r.category_code)}・${RB.money(r.amount)}</span></span>
-            ${g.items.length > 1 ? `<span><label class="sr-only" for="sh-${esc(r.id)}">${esc(r.account_name)} 印在第幾張</label>${sel(r, g.items.length)}</span>` : '<span class="text-ink-2">第 1 張</span>'}
-          </div>`).join('')}</div>
-          <p class="text-[15px] text-ink-2" data-sum="${gi}" aria-live="polite"></p>
-        </section>`;
-      }).join('')}
-      ${groups.some((g) => g.items[0].kind === 'transfer') ? '<p class="hint">匯款申請每一筆另外附一張轉帳申請書。</p>' : ''}`;
-    const pick = (id) => Number(document.getElementById(`sh-${id}`)?.value || 1);
-    const summarize = () => groups.forEach((g, gi) => {
-      const box = document.querySelector(`[data-sum="${gi}"]`);
-      if (!box || g.items.length < 2) return;
-      const by = new Map();
-      g.items.forEach((r) => { const n = pick(r.id); by.set(n, [...(by.get(n) || []), r]); });
-      const parts = [...by.entries()].sort((a, b) => a[0] - b[0]).map(([n, list]) => `第 ${n} 張 ${list.length} 筆・${RB.money(total(list))}${list.length > 5 ? '（超過 5 筆，會接到下一張）' : ''}`);
-      box.textContent = `共 ${by.size} 張：${parts.join('；')}`;
+    const arrangeHtml = multi.length ? `<details class="pp-arrange" open>
+        <summary class="cursor-pointer font-semibold min-h-[44px] inline-flex items-center">調整哪幾筆印在同一張</summary>
+        <p class="text-ink-2 text-[15px] mt-1">同一張只能放同一個領錢人、同部門、同類型的單，一張最多 5 筆，超過會接到下一張。</p>
+        ${multi.map((g) => {
+          const r0 = g.items[0];
+          return `<section class="mt-3 space-y-2">
+            <h3 class="font-semibold">${esc(docName(r0))}<span class="font-normal text-ink-2">・${RB.fmtDay(r0.reimbursement_date)}・${esc(r0.payee)}・${esc(r0.department)}</span></h3>
+            <div class="ls">${g.items.map((r) => `<div class="px-3 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <span class="min-w-0"><span class="block break-words">${esc(r.account_name)}</span>
+                <span class="text-[14px] text-ink-2 tabular-nums">${esc(r.category_code)}・${RB.money(r.amount)}</span></span>
+              <span><label class="sr-only" for="sh-${esc(r.id)}">${esc(r.account_name)} 印在第幾張</label>${sel(r, g.items.length)}</span>
+            </div>`).join('')}</div></section>`;
+        }).join('')}
+      </details>` : '';
+    const current = () => rows.map((r) => {
+      const el = document.getElementById(`sh-${r.id}`);
+      return el ? { ...r, sheet_no: Number(el.value) || 1 } : r;
     });
+    const btn = () => document.querySelector('#modal-foot button[type=submit]');
+    let fontReady = false;
+    let pageCount = 0;
+    const label = () => (fontReady ? `列印（${pageCount} 張）` : '準備字型中…');
+    const drawPages = () => {
+      const { pages } = build(current());
+      pageCount = pages.length;
+      const box = document.getElementById('pp-pages');
+      if (box) box.innerHTML = pages.map((pg, i) => `<figure class="pv-page"><figcaption>第 ${i + 1} 張・${esc(pg.label)}・${pg.rows.length} 筆</figcaption>
+        <div class="pv-sheet" aria-hidden="true">${pg.html}</div></figure>`).join('');
+      const cnt = document.getElementById('pp-count');
+      if (cnt) cnt.textContent = `共 ${pages.length} 張`;
+      const b = btn();
+      if (b && !b.dataset.busy) { b.textContent = label(); b.disabled = !fontReady; }
+    };
+    const warn = inAppBrowser()
+      ? '<p class="notice-warn">LINE、Facebook、Instagram 裡面開的網頁通常不能列印。請按右上角選單，改用 Chrome 或 Safari 開啟，或到會辦電腦列印。</p>' : '';
     const ok = await RB.modal({
-      title: '報帳單怎麼分張',
-      body,
-      submitLabel: '儲存並列印',
+      title: '列印報帳單',
+      size: 'wide',
+      body: `${warn}<p class="text-ink-2">下面就是會印出來的樣子（A4 直式）。簽名欄留白，到會辦印出來、本人簽名就可以核銷。手機可以在列印畫面選「儲存為 PDF」，到會辦再印。</p>
+        ${arrangeHtml}
+        <div class="flex items-baseline justify-between gap-3"><h3 class="font-semibold">預覽</h3><span class="text-ink-2 text-[15px]" id="pp-count"></span></div>
+        <div id="pp-pages" class="pp-pages"></div>`,
+      submitLabel: '準備字型中…',
       onOpen: () => {
-        summarize();
-        document.getElementById('modal-body')?.addEventListener('change', (e) => { if (e.target.dataset.sheetFor) summarize(); });
+        drawPages();
+        document.getElementById('modal-body')?.addEventListener('change', (e) => { if (e.target.dataset.sheetFor) drawPages(); });
+        ensureFont(build(rows).html).finally(() => { fontReady = true; drawPages(); });
       },
       onSubmit: async () => {
-        const changes = rows.filter((r) => document.getElementById(`sh-${r.id}`) && pick(r.id) !== (r.sheet_no || 1)).map((r) => ({ id: r.id, sheet: pick(r.id) }));
-        if (changes.length) await RB.rpc('rb_set_sheets', { p_items: changes });
-        changes.forEach((c) => { const r = rows.find((x) => x.id === c.id); if (r) r.sheet_no = c.sheet; });
+        const list = current();
+        const { html, count } = build(list);
+        if (!count) return false;
+        printNow(html, 'forms');
+        // 只存有選單、而且真的改過的
+        const changes = list.filter((r) => document.getElementById(`sh-${r.id}`) && r.status !== 'done' && (r.sheet_no || 1) !== orig.get(r.id)).map((r) => ({ id: r.id, sheet: r.sheet_no || 1 }));
+        if (changes.length) {
+          try {
+            await RB.rpc('rb_set_sheets', { p_items: changes });
+            changes.forEach((c) => { const r = records.find((x) => x.id === c.id); if (r) r.sheet_no = c.sheet; });
+          } catch (err) {
+            RB.toast('單子印好了，但分張方式沒有存到，下次列印要重新選', 'warn');
+          }
+        }
         return true;
       },
     });
-    if (ok) await print(rows);
+    return ok;
   }
 
+  // 直接列印（不開預覽）；給測試或之後需要時用
   async function print(records) {
     const { html, count } = build(records);
     if (!count) { window.RB.toast('沒有可以列印的單（已取消、退件的不會印）', 'warn'); return 0; }
-    window.RB.toast('準備報帳單中…');
     await ensureFont(html);
-    const area = document.getElementById('print-area');
-    area.innerHTML = html;
-    area.classList.add('pf-mode');
-    const done = () => { area.classList.remove('pf-mode'); window.removeEventListener('afterprint', done); };
-    window.addEventListener('afterprint', done);
-    window.print();
+    printNow(html, 'forms');
     return count;
   }
 
-  window.RBForms = { build, print, arrange, cnSlots, cnSmall, ensureFont };
+  window.RBForms = { build, print, arrange, setPage, printNow, cnSlots, cnSmall, ensureFont };
 })();

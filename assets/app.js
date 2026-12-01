@@ -127,7 +127,16 @@ function errText(e) {
   if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return '連不上伺服器，請檢查網路後再試';
   if (/permission denied|row-level security/i.test(m)) return '沒有權限做這個操作';
   if (/duplicate key/i.test(m)) return '資料重複，請檢查後再試';
-  return m || '系統發生錯誤，請稍後再試';
+  if (/rate limit|too many requests/i.test(m)) return '操作太頻繁了，請稍等一下再試';
+  if (/timeout|timed out|\b50[234]\b|Service Unavailable|Bad Gateway/i.test(m)) return '伺服器忙碌或連線逾時，請稍後再試';
+  if (/check constraint|invalid input syntax|out of range|violates not-null/i.test(m)) return '資料格式不正確，請檢查後再試';
+  if (/value too long/i.test(m)) return '內容太長，請縮短後再試';
+  if (/foreign key/i.test(m)) return '相關資料不存在或已被刪除，請重新整理後再試';
+  if (/Unexpected token|JSON/i.test(m)) return '伺服器回應異常，請重新整理後再試';
+  // 資料庫自己寫的中文訊息直接顯示；其他英文訊息不要原文丟給使用者
+  if (m && /[\u4e00-\u9fff]/.test(m)) return m;
+  if (m) console.warn('未翻譯的錯誤訊息：', m);
+  return '系統發生錯誤，請稍後再試；一直發生的話請截圖給財務部';
 }
 
 function toast(msg, type = 'ok') {
@@ -207,11 +216,12 @@ async function withBusy(btn, fn) {
 }
 
 // 置中對話框：onSubmit 回傳 false 代表留在對話框（例如欄位有錯）
-function modal({ title, body, submitLabel = '確定', submitKind = 'primary', cancelLabel = '取消', onSubmit, onOpen }) {
+function modal({ title, body, submitLabel = '確定', submitKind = 'primary', cancelLabel = '取消', onSubmit, onOpen, size = '' }) {
   return new Promise((resolve) => {
     const dlg = $('#dlg-modal');
     const form = $('#modal-form');
     if (dlg.open) dlg.close();
+    form.classList.toggle('modal-wide', size === 'wide');
     let result = false;
     $('#modal-title').textContent = title;
     $('#modal-body').innerHTML = body;
@@ -237,8 +247,13 @@ function modal({ title, body, submitLabel = '確定', submitKind = 'primary', ca
     };
     dlg.showModal();
     onOpen?.(form);
-    const first = $('#modal-body').querySelector('input:not([type=hidden]):not([disabled]):not([readonly]), select, textarea');
-    (first || form.querySelector('button[type=submit]') || form.querySelector('button'))?.focus();
+    const bodyEl = $('#modal-body');
+    const usable = (el) => !el.disabled && el.getClientRects().length > 0;
+    if (bodyEl.querySelector('a[href], button, input, select, textarea, summary, [tabindex]')) bodyEl.removeAttribute('tabindex');
+    else bodyEl.setAttribute('tabindex', '0');
+    const first = [...bodyEl.querySelectorAll('input:not([type=hidden]):not([readonly]), select, textarea')].find(usable);
+    const foot = [...form.querySelectorAll('#modal-foot button')].filter(usable);
+    (first || foot.find((b) => b.type === 'submit') || foot[foot.length - 1] || form.querySelector('.modal-head button'))?.focus();
   });
 }
 
@@ -470,9 +485,10 @@ function renderHeader(view) {
   if (!S.session || !S.profile) { box.innerHTML = ''; return; }
   let html = '';
   if (isStaff()) {
+    // 很窄的手機（例如 320px）用短一點的字，避免整頁被撐寬
     html += view.startsWith('admin')
-      ? '<a class="btn-ghost btn-sm" href="#/">我的報帳</a>'
-      : '<a class="btn-ghost btn-sm" href="#/admin">財務後台</a>';
+      ? '<a class="btn-ghost btn-sm" href="#/"><span class="min-[400px]:hidden">我的</span><span class="hidden min-[400px]:inline">我的報帳</span></a>'
+      : '<a class="btn-ghost btn-sm" href="#/admin"><span class="min-[400px]:hidden">後台</span><span class="hidden min-[400px]:inline">財務後台</span></a>';
   }
   html += `<span class="hidden md:inline text-base text-ink-2 px-1">${esc(S.profile.full_name)}</span>`;
   html += '<button type="button" class="btn-secondary btn-sm" data-action="logout">登出</button>';
@@ -506,6 +522,7 @@ let firstRoute = true;
 async function route() {
   let h = (location.hash || '#/').slice(1) || '/';
   if (!h.startsWith('/')) h = `/${h}`; // 舊版網址 #admin 也能用
+  keepDraft();
   for (const d of $$('dialog')) if (d.open) d.close();
   try {
     if (!S.session) return renderAuth('login');
@@ -752,6 +769,7 @@ async function openChangePassword() {
 }
 
 function resetState() {
+  DRAFT = null;
   Object.assign(S, { session: null, profile: null, mine: null, budget: null, budgetAt: 0, lastBatch: null, dirty: false, homeTab: 'active' });
   window.RBAdmin?.reset?.();
   $$('form').forEach((f) => f.reset());
@@ -809,7 +827,7 @@ function drawHomeNext() {
     html += `<div class="rounded-ctl border border-line bg-white px-4 py-3">
       <p><span class="text-ink-2">下一次報帳</span>　<strong class="text-lg tabular-nums">${fmtDay(first.reimbursement_date)} ${esc(times)}</strong></p>
       <p class="text-[15px] text-ink-2 mt-0.5">${same.length} 筆・<span class="tabular-nums">${totalsText(same)}</span>・領錢人 ${esc(payees)}</p>
-      <div class="flex flex-wrap items-center gap-x-5"><button type="button" class="link-btn min-h-[44px]" data-action="print-forms-next">列印報帳單</button>
+      <div class="flex flex-wrap items-center gap-x-5"><button type="button" class="btn-secondary btn-sm" data-action="print-forms-next">列印報帳單</button>
       <details class="mt-0"><summary class="cursor-pointer font-semibold min-h-[44px] inline-flex items-center">當天要帶的東西</summary>
         <div class="mb-2">${carryHtml(carryList(same))}</div></details></div></div>`;
     S.nextBatch = same;
@@ -896,6 +914,12 @@ async function cancelRecord(id) {
 /* ---------------- 登記／修改報帳 ---------------- */
 
 const F = { editing: null, date: '', time: '', payee: '', department: '', note: '', items: [], seq: 0, days: [] };
+// 登記到一半離開（例如不小心按到返回鍵），先記在這個分頁的記憶體裡，回到「登記報帳」時恢復；送出成功、登出就清掉
+let DRAFT = null;
+function keepDraft() {
+  if ($('#view-form').hidden || F.editing || !S.dirty || !S.profile) return;
+  DRAFT = { owner: S.profile.id, date: F.date, time: F.time, payee: F.payee, department: F.department, note: F.note, items: F.items.map((it) => ({ ...it })), seq: F.seq };
+}
 const newItem = (over = {}) => ({ uid: ++F.seq, kind: '', channel: '', bdept: '', showDept: false, budgetId: '', manual: false, code: '', name: '', amount: '', ...over });
 // 類型和「錢怎麼交回」合成一個選單
 const KIND_OPTS = [
@@ -927,6 +951,7 @@ async function renderForm(editId) {
   await Promise.all([ensureBudget(true), loadMine()]);
   F.editing = null;
   F.seq = 0;
+  let restored = false;
   $('#form-notice').innerHTML = '';
   if (editId) {
     const r = (S.mine || []).find((x) => x.id === editId);
@@ -946,6 +971,12 @@ async function renderForm(editId) {
     if (r.status === 'returned' && r.review_note) {
       $('#form-notice').innerHTML = `<div class="notice-error mb-6"><strong>退件原因：</strong>${esc(r.review_note)}</div>`;
     }
+  } else if (DRAFT && DRAFT.owner === S.profile.id) {
+    Object.assign(F, { date: DRAFT.date, time: DRAFT.time, payee: DRAFT.payee, department: DRAFT.department, note: DRAFT.note || '', seq: DRAFT.seq });
+    F.items = DRAFT.items.map((it) => ({ ...it }));
+    restored = true;
+    $('#form-notice').innerHTML = `<div class="notice-warn mb-6 flex flex-wrap items-center justify-between gap-3"><p>已恢復你剛剛還沒送出的內容。</p>
+      <button type="button" class="btn-secondary btn-sm" data-action="draft-clear">清空重填</button></div>`;
   } else {
     Object.assign(F, { date: '', time: '', payee: S.profile.full_name, department: S.profile.department, note: '' });
     F.items = [newItem({ bdept: defaultBDept(S.profile.department) })];
@@ -955,10 +986,10 @@ async function renderForm(editId) {
   $('#f-note').closest('div').hidden = Boolean(F.editing);
   $('#f-payee').value = F.payee;
   $('#f-department').innerHTML = DEPARTMENTS.map((d) => `<option ${d === F.department ? 'selected' : ''}>${esc(d)}</option>`).join('');
-  $('#f-note').value = '';
+  $('#f-note').value = F.editing ? '' : (F.note || '');
   F.days = slotDays({ special: S.profile.can_special, limit: 10 });
   $('#kind-help').innerHTML = KIND_OPTS.map((k) => `<dt class="font-semibold text-ink">${k.label}</dt><dd>${k.desc}</dd>`).join('');
-  S.dirty = false;
+  S.dirty = restored;
   clearErrors($('#form-record'));
   drawDates();
   drawTimes();
@@ -1267,6 +1298,7 @@ async function onSubmitRecord(e) {
           p_items: F.items.map(toPayload), p_note: clean(F.note) || null,
         });
         S.dirty = false;
+        DRAFT = null;
         S.budget = null;
         S.lastBatch = rows || [];
         kickMail();
@@ -1309,6 +1341,7 @@ function renderSuccess() {
 /* ---------------- 事件 ---------------- */
 
 const ACTIONS = {
+  'draft-clear': async () => { DRAFT = null; S.dirty = false; await renderForm(null); },
   'print-forms-batch': async () => { await ensureBudget(); await window.RBForms.arrange(S.lastBatch || []); },
   'print-forms-next': async () => { await ensureBudget(); await window.RBForms.arrange(S.nextBatch || []); },
   'show-register': () => { renderAuth('register'); $('#reg-department').focus(); },

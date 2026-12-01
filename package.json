@@ -4,7 +4,8 @@
   "description": "國立政治大學學生會 財務部線上報帳與核銷系統",
   "scripts": {
     "build:css": "tailwindcss -c tailwind.config.js -i src/input.css -o assets/app.css --minify",
-    "vendor": "cp node_modules/@supabase/supabase-js/dist/umd/supabase.js assets/vendor/supabase.js"
+    "vendor": "cp node_modules/@supabase/supabase-js/dist/umd/supabase.js assets/vendor/supabase.js",
+    "build": "npm run build:css && node scripts/stamp.mjs"
   },
   "devDependencies": {
     "@supabase/supabase-js": "^2",

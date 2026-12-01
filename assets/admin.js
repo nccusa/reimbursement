@@ -437,7 +437,7 @@
         ['類型', esc(kindLabel(r))],
         ['代碼', `<span class="tabular-nums">${esc(r.category_code)}</span><span class="text-ink-2">・${budgetLine}</span>`],
         ['科目', esc(r.account_name)],
-        ['申請人', `${esc(r.submitter_name)}<span class="text-ink-2">（${esc(submitterTitle(r))}）</span><br><a class="underline underline-offset-4 break-all" href="mailto:${esc(r.submitter_email)}">${esc(r.submitter_email)}</a>`],
+        ['申請人', `${esc(r.submitter_name)}<span class="text-ink-2">（${esc(submitterTitle(r))}）</span><br><a class="underline underline-offset-4 break-all inline-block py-[13px] -my-[13px]" href="mailto:${esc(r.submitter_email)}">${esc(r.submitter_email)}</a>`],
         ['領錢人', esc(r.payee)],
         ...(r.note ? [['備註', esc(r.note)]] : []),
         ...(r.review_note ? [['審核備註', esc(r.review_note)]] : []),
@@ -446,7 +446,7 @@
     let foot = '';
     const rid = esc(r.id);
     if (r.status === 'submitted' && perm('review')) {
-      body += `<details class="rounded-ctl border border-line px-4 py-2" id="fx-box"><summary class="cursor-pointer font-semibold min-h-[36px] flex items-center">更正內容後再通過<span class="optional">選填</span></summary>
+      body += `<details class="rounded-ctl border border-line px-4 py-2" id="fx-box"><summary class="cursor-pointer font-semibold min-h-[44px] inline-flex items-center">更正內容後再通過<span class="optional">選填</span></summary>
           <div class="mt-2 space-y-3 pb-2">${fixFields(r)}</div></details>
         <div><label class="label" for="sh-note">審核備註<span class="optional">選填・申請人看得到</span></label><textarea class="input min-h-[72px]" id="sh-note" maxlength="200" autocomplete="off"></textarea></div>`;
       foot = `<button type="button" class="btn-danger btn-sm" data-action="rec-return" data-id="${rid}">退件</button>
@@ -662,7 +662,7 @@
       return `<span><span class="tabular-nums">${hhmm(f.arrival_time)}</span>　${esc(f.submitter_name)}<span class="font-normal text-ink-2">（${esc(submitterTitle(f))}）・領錢人 ${esc(f.payee)}・${esc(f.department)}</span></span>
         <span class="inline-flex items-center gap-3"><span class="tabular-nums">${totalsText(g.items.filter(LIVE))}</span>${
           g.items.some((r) => ['submitted', 'approved', 'done'].includes(r.status))
-            ? `<button type="button" class="link-btn min-h-[44px] lg:min-h-[32px] font-normal" data-action="print-forms-group" data-ids="${esc(g.items.map((r) => r.id).join(','))}">列印報帳單</button>` : ''}</span>`;
+            ? `<button type="button" class="btn-secondary btn-sm" data-action="print-forms-group" data-ids="${esc(g.items.map((r) => r.id).join(','))}">列印報帳單</button>` : ''}</span>`;
     };
     $('#day-list').innerHTML = `<div class="dt-wrap hidden lg:block"><table class="dt">
         <caption class="sr-only">${fmtDay(A.dayDate)} 的報帳單，依到達時間和申請人分組</caption>
@@ -681,10 +681,11 @@
     if (!rows.length) { toast('這天沒有要列印的單據', 'warn'); return; }
     $('#print-area').innerHTML = `<h1 style="font-size:16pt;margin:0 0 4px">政大學生會財務部 報帳簽收表</h1>
       <p style="margin:0 0 10px">${fmtDay(A.dayDate, true)}・共 ${rows.length} 筆・${totalsText(rows)}・列印時間 ${fmtTime(new Date().toISOString())}</p>
-      <table><thead><tr><th>時間</th><th>單號</th><th>部門別</th><th>申請人</th><th>領錢人</th><th>類型</th><th>科目（代碼）</th><th>申請金額</th><th>實際金額</th><th>狀態</th><th class="sign">簽名</th></tr></thead>
-      <tbody>${rows.map((r) => `<tr><td>${hhmm(r.arrival_time)}</td><td>${esc(r.id)}</td><td>${esc(r.department)}</td><td>${esc(r.submitter_name)}</td><td>${esc(r.payee)}</td>
-        <td>${esc(kindLabel(r))}</td><td>${esc(r.account_name)}（${esc(r.category_code)}）</td><td>${money(r.amount)}</td><td>${r.actual_amount != null ? money(r.actual_amount) : ''}</td>
-        <td>${esc(STATUS[r.status]?.label || r.status)}</td><td></td></tr>`).join('')}</tbody></table>`;
+      <table class="sign-table"><thead><tr><th class="nw">時間</th><th class="nw">單號</th><th class="nw">部門</th><th class="nw">申請人</th><th>領錢人</th><th class="nw">類型</th><th>科目（代碼）</th><th class="nw num">申請金額</th><th class="nw num">實際金額</th><th class="nw">狀態</th><th class="sign">簽名</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td class="nw">${hhmm(r.arrival_time)}</td><td class="nw">${esc(r.id)}</td><td class="nw">${esc(r.department)}</td><td class="nw">${esc(r.submitter_name)}</td><td>${esc(r.payee)}</td>
+        <td class="nw">${esc(kindLabel(r))}</td><td>${esc(r.account_name)}（${esc(r.category_code)}）</td><td class="nw num">${money(r.amount)}</td><td class="nw num">${r.actual_amount != null ? money(r.actual_amount) : ''}</td>
+        <td class="nw">${esc(STATUS[r.status]?.label || r.status)}</td><td></td></tr>`).join('')}</tbody></table>`;
+    window.RBForms.setPage('sheet');
     window.print();
   }
 
@@ -1451,7 +1452,7 @@
           <span>匯入後馬上改用這一期的科目<span class="block text-ink-2">成員登記時會看到新科目；不勾的話可以之後到「設定」切換</span></span></label>
         <label class="flex items-start gap-3 min-h-[44px] cursor-pointer"><input id="bi-off" type="checkbox" class="mt-1 w-5 h-5 accent-brand" checked>
           <span>這一期裡、新檔案沒有的舊科目改成停用<span class="block text-ink-2">已經用過的科目，報帳紀錄不受影響</span></span></label>
-        <details class="rounded-xl border border-line px-4 py-3"><summary class="cursor-pointer font-semibold min-h-[32px]">沒有 Excel？改用貼上</summary>
+        <details class="rounded-xl border border-line px-4 py-3"><summary class="cursor-pointer font-semibold min-h-[44px] inline-flex items-center">沒有 Excel？改用貼上</summary>
           <p class="hint">從 Excel 複製這五欄貼上：部門、類款代碼、科目名稱、預算金額、是否為收入（是／否）。</p>
           <label class="label mt-2" for="bi-text">內容</label><textarea class="input min-h-[140px] font-mono text-base" id="bi-text" autocomplete="off" spellcheck="false"></textarea></details>`,
       submitLabel: '匯入',
@@ -1740,7 +1741,7 @@
         const cls = { sent: 'st-done', failed: 'st-returned', blocked: 'st-returned', cancelled: 'st-cancelled' }[m.status] || 'st-submitted';
         return `<tr><td class="whitespace-nowrap tabular-nums">${fmtTime(m.created_at)}</td><td class="whitespace-nowrap">${esc(MAIL_TYPE[m.template_key] || m.template_key)}</td>
           <td class="break-all">${esc(m.to_email)}</td>
-          <td class="min-w-[16rem]"><details><summary class="cursor-pointer min-h-[32px]">${esc(m.subject)}</summary>
+          <td class="min-w-[16rem]"><details><summary class="cursor-pointer min-h-[44px] inline-flex items-center">${esc(m.subject)}</summary>
             <pre class="mt-1 whitespace-pre-wrap break-words font-sans text-[14px] bg-canvas border border-line rounded-lg p-2">${esc(m.body)}</pre></details>
             ${m.error ? `<p class="text-[14px] text-red-800 break-words">${esc(m.error)}</p>` : ''}</td>
           <td><span class="st ${cls}">${esc(label)}</span></td></tr>`;
@@ -1814,7 +1815,7 @@
         const target = l.entity === 'rb_profiles' ? userName(l.entity_id) || '' : (l.entity_id && !/^[0-9a-f-]{36}$/.test(l.entity_id) ? l.entity_id : '');
         return `<tr><td class="whitespace-nowrap">${fmtTime(l.at)}</td><td class="whitespace-nowrap">${esc(userName(l.actor) || (l.actor ? '（已刪除的帳號）' : '系統'))}</td>
           <td class="whitespace-nowrap">${esc(ACTION_LABEL[l.action] || l.action)}${target ? `<br><span class="text-ink-2">${esc(target)}</span>` : ''}</td>
-          <td class="min-w-[16rem]">${esc(logSummary(l))}${l.detail ? `<details><summary class="cursor-pointer text-ink-2 min-h-[32px]">完整內容</summary>
+          <td class="min-w-[16rem]">${esc(logSummary(l))}${l.detail ? `<details><summary class="cursor-pointer text-ink-2 min-h-[44px] inline-flex items-center">完整內容</summary>
             <pre class="mt-1 whitespace-pre-wrap break-all text-[13px] bg-canvas border border-line rounded-lg p-2">${esc(JSON.stringify(l.detail, null, 1))}</pre></details>` : ''}</td></tr>`;
       }).join('')}</tbody></table></div></div>`;
   }
@@ -1860,6 +1861,9 @@
     for (const id of ['rec-list', 'day-list']) {
       $(`#${id}`).addEventListener('click', (e) => {
         if (e.target.closest('button, a, input, label, select')) return;
+        // 點到勾選框旁邊的空白也算勾選，不要打開明細
+        const chk = e.target.closest('td.chk, th.chk');
+        if (chk) { chk.querySelector('input')?.click(); return; }
         const tr = e.target.closest('tr.row[data-id]');
         if (tr) showDetail(tr.dataset.id);
       });
