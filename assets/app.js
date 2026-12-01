@@ -452,7 +452,14 @@ function carryList(items) {
   if (items.some((x) => /餐/.test(x.name || x.account_name || ''))) lines.push(...(c.meal || []));
   return [...new Set(lines)];
 }
-const carryHtml = (lines) => lines.map((x) => `<li class="flex gap-2"><span aria-hidden="true">□</span><span>${esc(x)}</span></li>`).join('');
+// 分成「要帶的東西」和「記得」兩組純文字，不用方框（方框看起來像可以勾，但其實不能點）
+const isRule = (x) => /不能|代簽|本人到場/.test(x) && !/^系統印好/.test(x);
+function carryHtml(lines) {
+  const bring = lines.filter((x) => !isRule(x)), rules = lines.filter(isRule);
+  const col = (title, arr, cls) => arr.length ? `<div class="carry-col"><p class="carry-h">${title}</p><${cls === 'ol' ? 'ol' : 'ul'} class="carry-list carry-${cls}">${
+    arr.map((x) => `<li>${esc(x)}</li>`).join('')}</${cls === 'ol' ? 'ol' : 'ul'}></div>` : '';
+  return `<div class="carry">${col('要帶的東西', bring, 'ol')}${col('記得', rules, 'ul')}</div>`;
+}
 
 /* ---------------- 畫面切換 ---------------- */
 
@@ -804,7 +811,7 @@ function drawHomeNext() {
       <p class="text-[15px] text-ink-2 mt-0.5">${same.length} 筆・<span class="tabular-nums">${totalsText(same)}</span>・領錢人 ${esc(payees)}</p>
       <div class="flex flex-wrap items-center gap-x-5"><button type="button" class="link-btn min-h-[44px]" data-action="print-forms-next">列印報帳單</button>
       <details class="mt-0"><summary class="cursor-pointer font-semibold min-h-[44px] inline-flex items-center">當天要帶的東西</summary>
-        <ul class="mb-2 grid sm:grid-cols-2 gap-x-6 gap-y-1.5">${carryHtml(carryList(same))}</ul></details></div></div>`;
+        <div class="mb-2">${carryHtml(carryList(same))}</div></details></div></div>`;
     S.nextBatch = same;
   } else {
     html += `<div class="rounded-ctl border border-line bg-white px-4 py-3"><p>目前沒有要來報帳的單。<span class="text-ink-2">${next
@@ -1043,10 +1050,10 @@ function itemHtml(it, i) {
         <option disabled>──────────</option>
         ${it.bdept === own && !it.showDept ? '<option value="other">用其他部門的預算…</option>' : `<option value="own">改回 ${esc(own)} 的預算</option>`}
         <option value="manual" ${it.manual ? 'selected' : ''}>找不到科目？自己輸入代碼</option>
-      </select></div>`;
+      </select>@@BX@@</div>`;
   } else {
     budgetCell = `<div class="it-budget">${lab('code', '類款代碼')}
-      <input class="input tabular-nums" id="${p}-code" data-f="code" value="${esc(it.code)}" placeholder="例如 3-1-2-4" autocomplete="off" maxlength="12"></div>`;
+      <input class="input tabular-nums" id="${p}-code" data-f="code" value="${esc(it.code)}" placeholder="例如 3-1-2-4" autocomplete="off" maxlength="12">@@BX@@</div>`;
   }
   const nameCell = '';
   const amountCell = `<div class="it-amount">${lab('amount', '金額（元）')}
@@ -1056,20 +1063,22 @@ function itemHtml(it, i) {
   const ko = KIND_OPTS.find((k) => k.v === kindVal(it));
   if (ko) sub.push(`<span>${ko.label}：${ko.desc}</span>`);
   if (b) sub.push(`<span>${budgetLine(b)}</span>`);
+  // 「預算屬於」和「自己輸入代碼」都跟預算科目有關，直接放在預算科目下拉選單下面（手機也一樣）
   let extra = '';
   if (hasBudget() && (it.showDept || it.bdept !== own)) {
-    extra += `<div class="flex flex-wrap items-center gap-2"><label class="text-ink font-semibold" for="${p}-bdept">預算屬於</label>
-      <select class="input w-auto min-w-[10rem]" id="${p}-bdept" data-f="bdept" autocomplete="off">${budgetDepts().map((d) => `<option value="${esc(d)}" ${d === it.bdept ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>`;
+    extra += `<div class="it-bx-row"><label class="it-bx-lab" for="${p}-bdept">預算屬於</label>
+      <select class="input it-bx-in" id="${p}-bdept" data-f="bdept" autocomplete="off">${budgetDepts().map((d) => `<option value="${esc(d)}" ${d === it.bdept ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>
+      <p class="it-bx-note">用其他單位的預算時選這裡，上面的科目會換成該單位的</p></div>`;
   }
   if (manual) {
-    extra += `<div class="flex flex-wrap items-center gap-2">${hasBudget() ? `<label class="text-ink font-semibold" for="${p}-code">類款代碼</label>
-      <input class="input w-40 tabular-nums" id="${p}-code" data-f="code" value="${esc(it.code)}" placeholder="例如 3-1-2-4" autocomplete="off" maxlength="12">` : ''}
-      <label class="text-ink font-semibold" for="${p}-name">科目名稱</label>
-      <input class="input w-auto min-w-[14rem] flex-1" id="${p}-name" data-f="name" value="${esc(it.name)}" maxlength="60" autocomplete="off" placeholder="會印在報帳單的科目名稱欄">
-      ${hasBudget() ? '<span class="w-full">代碼四格用「-」隔開；收入第 2 格是 R</span>' : ''}</div>`;
+    if (hasBudget()) extra += `<div class="it-bx-row"><label class="it-bx-lab" for="${p}-code">類款代碼</label>
+      <input class="input it-bx-in tabular-nums" id="${p}-code" data-f="code" value="${esc(it.code)}" placeholder="例如 3-1-2-4" autocomplete="off" maxlength="12">
+      <p class="it-bx-note">四格用「-」隔開；收入第 2 格是 R</p></div>`;
+    extra += `<div class="it-bx-row"><label class="it-bx-lab" for="${p}-name">科目名稱</label>
+      <input class="input it-bx-in" id="${p}-name" data-f="name" value="${esc(it.name)}" maxlength="60" autocomplete="off" placeholder="會印在報帳單的科目名稱欄"></div>`;
   }
-  const subHtml = `${sub.length ? `<p>${sub.join('<span aria-hidden="true">　</span>')}</p>` : ''}${extra}${
-    !manual ? '' : ''}<div id="${p}-amount-warn" aria-live="polite">${overWarn(it)}</div>`;
+  budgetCell = budgetCell.replace('@@BX@@', () => (extra ? `<div class="it-bx">${extra}</div>` : ''));
+  const subHtml = `${sub.length ? `<p>${sub.join('<span aria-hidden="true">　</span>')}</p>` : ''}<div id="${p}-amount-warn" aria-live="polite">${overWarn(it)}</div>`;
   const del = F.items.length > 1
     ? `<button type="button" class="icon-btn text-red-800" data-action="remove-item" data-uid="${u}" aria-label="刪除第 ${i + 1} 筆">✕</button>` : '';
   return `<div class="it" data-uid="${u}" id="${p}" role="group" aria-labelledby="${p}-n">
@@ -1275,7 +1284,7 @@ function calendarUrl(rows) {
   const t1 = `${hhmm(r.arrival_time).replace(':', '')}00`;
   const t2 = `${fromMin(Math.min(toMin(r.arrival_time) + 30, 23 * 60 + 59)).replace(':', '')}00`;
   const details = `單號：${rows.map((x) => x.id).join('、')}\n${totalsText(rows)}\n領錢人：${r.payee}\n\n當天要帶：\n${
-    carryList(rows).map((x) => `□ ${x}`).join('\n')}\n\n${location.origin}${location.pathname}`;
+    carryList(rows).map((x) => `・${x}`).join('\n')}\n\n${location.origin}${location.pathname}`;
   const qs = new URLSearchParams({
     action: 'TEMPLATE', text: `學生會報帳（${rows.length} 筆）`, dates: `${d}T${t1}/${d}T${t2}`, ctz: 'Asia/Taipei', details, location: '政大學生會會辦',
   });

@@ -234,6 +234,12 @@ dialog::backdrop { background: rgba(19, 28, 46, 0.55); }
   .it-kind { grid-area: kind; } .it-budget { grid-area: budget; } .it-name { grid-area: name; } .it-amount { grid-area: amount; }
   .it-sub { grid-area: sub; @apply text-[15px] text-ink-2 space-y-2 min-w-0; }
   .it-sub:empty { @apply hidden; }
+  /* 預算科目下面的附屬欄位：左邊一條細線表示「屬於上面這格」 */
+  .it-bx { @apply mt-2 pl-3 border-l-2 border-line space-y-2; }
+  .it-bx-row { @apply grid gap-1; }
+  .it-bx-lab { @apply text-[15px] font-semibold text-ink; }
+  .it-bx-note { @apply text-[14px] text-ink-2; }
+  .it .it-bx-in { @apply w-full; }
 
   /* 紙本預覽：手機在明細下面；大螢幕固定在右邊，邊填邊看 */
   #form-record { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -378,3 +384,12 @@ details > summary.inline-flex { list-style: none; }
 details > summary.inline-flex::-webkit-details-marker { display: none; }
 details > summary.inline-flex::before { content: "▸"; margin-right: .4em; font-size: .9em; }
 details[open] > summary.inline-flex::before { content: "▾"; }
+
+/* 當天要帶：兩組純文字清單，不放方框 */
+.carry { display: grid; gap: .75rem 2rem; }
+@media (min-width: 640px) { .carry:has(.carry-col + .carry-col) { grid-template-columns: 3fr 2fr; } }
+.carry-h { font-size: 13px; font-weight: 600; color: rgb(var(--c-ink-2)); margin-bottom: .25rem; }
+.carry-list { display: grid; gap: .3rem; padding-left: 1.4rem; }
+.carry-ol { list-style: decimal; }
+.carry-ol li::marker { color: rgb(var(--c-ink-2)); font-variant-numeric: tabular-nums; }
+.carry-ul { list-style: disc; color: rgb(var(--c-ink-2)); }
