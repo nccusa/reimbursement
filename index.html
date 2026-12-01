@@ -454,6 +454,19 @@
               </label>
             </div>
 
+            <div class="card card-pad space-y-4" id="discord-card">
+              <h2 class="text-xl font-bold">DC 報帳提醒</h2>
+              <p class="text-ink-2">報帳日前一天晚上 8 點，在學生會 DC 的「勞動改造營」頻道發一則提醒，@ 有登記的人：幾點到、幾筆、要帶什麼。用的是頻道 Webhook，不會登入任何人的帳號。</p>
+              <label class="flex items-start gap-3 min-h-[44px] cursor-pointer"><input id="set-discord-on" type="checkbox" class="mt-1 w-5 h-5 accent-brand">
+                <span><span class="font-semibold">開啟 DC 報帳提醒</span><span class="block text-ink-2 text-[15px]">要先在後台放好 Webhook 網址才會真的發出去。</span></span></label>
+              <p class="text-[15px]" id="discord-status" aria-live="polite"></p>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" class="btn-secondary btn-sm" data-action="discord-preview">預覽下一次的提醒</button>
+                <button type="button" class="btn-secondary btn-sm" data-action="discord-match">從 DC 帶入大家的編號</button>
+              </div>
+              <div id="discord-result" aria-live="polite"></div>
+            </div>
+
             <div class="card card-pad space-y-5">
               <h2 class="text-xl font-bold">當天要帶的東西</h2>
               <p class="text-ink-2">會出現在送出成功畫面、確認信和提醒信。一行一項。</p>

@@ -4,6 +4,8 @@
 //   a. Google Apps Script 寄信小幫手（google-apps-script/寄信小幫手.gs）：GAS_URL、GAS_KEY
 //   b. Gmail API（和聖誕露天電影院同一套）：GMAIL_CLIENT_ID、GMAIL_CLIENT_SECRET、GMAIL_REFRESH_TOKEN、GMAIL_FROM
 //   pg_cron 每 5 分鐘帶 Vault 裡的排程密碼呼叫一次（action: "cron"），送出／取消後前端也會請它立刻寄。
+// - DC 報帳提醒：報帳日前一天 20:00（pg_cron，action: "discord-remind"）用頻道的 Webhook @ 有登記的人。
+//   Webhook 網址放在 Secrets 的 DISCORD_REMIND_WEBHOOK_URL（寄信失敗通知另用 DISCORD_WEBHOOK_URL）；不登入任何帳號、不用機器人。
 // - 所有金鑰都放在 Supabase 的 Edge Function Secrets，不寫進程式碼（這份程式碼在公開的 GitHub repo）。
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -556,6 +558,172 @@ async function adminSetPassword(req: Request, body: Record<string, unknown>) {
   return { ok: true };
 }
 
+// ---------------- DC 報帳提醒（頻道 Webhook，不登入任何帳號、不用機器人） ----------------
+
+const webhookUrl = () => env("DISCORD_REMIND_WEBHOOK_URL").trim(); // 和寄信失敗通知用的 DISCORD_WEBHOOK_URL 分開
+const discordReady = () => /^https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d{15,22}\/[\w-]{20,}$/.test(webhookUrl());
+type Settings = Record<string, unknown> & { discord_enabled: boolean; discord_channel: string };
+
+const WEEK_ZH = "日一二三四五六";
+function taipeiDate(offsetDays = 0) {
+  return new Date(Date.now() + 8 * 3600e3 + offsetDays * 86400e3).toISOString().slice(0, 10);
+}
+function dayLabel(d: string) {
+  const [y, m, dd] = d.split("-").map(Number);
+  return `${m}/${dd}（${WEEK_ZH[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()]}）`;
+}
+const hhmm5 = (t: unknown) => String(t ?? "").slice(0, 5);
+const ntd = (n: number) => `NT$${Math.round(n).toLocaleString("en-US")}`;
+// DC 會把 * _ ~ ` | > 當格式符號，名字裡有的話要跳脫
+const dcEsc = (t: string) => t.replace(/([*_~`|>\\])/g, "\\$1").replace(/@/g, "@\u200b");
+
+async function loadSettings(): Promise<Settings> {
+  const { data } = await db.from("rb_settings").select("*").eq("id", 1).single();
+  return data as Settings;
+}
+
+// 組提醒訊息：@ 有登記的人（財務部在後台填了 DC 編號的才會 @，沒填的只寫名字）
+async function buildReminder(day: string, s: Settings) {
+  const { data: rows } = await db.from("rb_records")
+    .select("id, submitter_id, submitter_name, payee, arrival_time, kind, amount, status")
+    .eq("reimbursement_date", day).in("status", ["submitted", "approved"]).order("arrival_time");
+  if (!rows?.length) return null;
+  const ids = [...new Set(rows.map((r) => r.submitter_id as string))];
+  const { data: profs } = await db.from("rb_profiles").select("id, full_name, discord_id").in("id", ids);
+  const byId = new Map((profs ?? []).map((p) => [p.id as string, p as { full_name: string; discord_id: string | null }]));
+  const dow = new Date(`${day}T00:00:00Z`).getUTCDay();
+  const special = Number(s.special_day) === dow && Number(s.regular_day) !== dow;
+  const win = `${hhmm5(special ? s.special_start : s.regular_start)}–${hhmm5(special ? s.special_end : s.regular_end)}`;
+  const lines: string[] = [];
+  const preview: string[] = [];
+  const mentions: string[] = [];
+  const unmatched: string[] = [];
+  for (const id of ids) {
+    const mine = rows.filter((r) => r.submitter_id === id);
+    const p = byId.get(id);
+    const name = p?.full_name ?? String(mine[0].submitter_name);
+    const out = mine.filter((r) => r.kind !== "income").reduce((t, r) => t + Number(r.amount), 0);
+    const inc = mine.filter((r) => r.kind === "income").reduce((t, r) => t + Number(r.amount), 0);
+    const money = [out ? `支出 ${ntd(out)}` : "", inc ? `收入 ${ntd(inc)}` : ""].filter(Boolean).join("・");
+    const payees = [...new Set(mine.map((r) => String(r.payee)))].filter((x) => x !== name);
+    const rest = `　${hhmm5(mine[0].arrival_time)}・${mine.length} 筆（${money}）${payees.length ? `・領錢人 ${payees.map(dcEsc).join("、")}` : ""}`;
+    if (p?.discord_id) { mentions.push(p.discord_id); lines.push(`<@${p.discord_id}>${rest}`); } else { unmatched.push(name); lines.push(`${dcEsc(name)}${rest}`); }
+    preview.push(`${p?.discord_id ? "@" : ""}${name}${rest}`);
+  }
+  const head = `**報帳提醒｜明天 ${dayLabel(day)} ${win} 在會辦報帳**`;
+  const tail = ["", "記得帶：系統印好的報帳單（到會辦本人簽名）、發票或收據正本（統編 03807654）。領錢的人要本人到場簽名。",
+    `報帳單可以在報帳系統「我的報帳」列印：${SITE_URL}`];
+  return { day, text: [head, ...lines, ...tail].join("\n"), preview: [head, ...preview, ...tail].join("\n"), mentions, unmatched };
+}
+
+// 超過 DC 一則 2000 字的上限就分段發
+function splitMessage(text: string, max = 1900) {
+  const parts: string[] = [];
+  let cur = "";
+  for (const line of text.split("\n")) {
+    if (cur && (cur + "\n" + line).length > max) { parts.push(cur); cur = line; } else cur = cur ? `${cur}\n${line}` : line;
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+
+async function postWebhook(text: string, mentions: string[]) {
+  const ids: string[] = [];
+  for (const part of splitMessage(text)) {
+    const res = await fetch(`${webhookUrl()}?wait=true`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: part, username: "財務部報帳提醒", allowed_mentions: { parse: [], users: mentions.slice(0, 100) } }),
+    });
+    const data = await res.json().catch(() => ({})) as { id?: string; message?: string };
+    if (!res.ok) throw new AppError(`DC 沒有收下訊息：${data.message ?? `HTTP ${res.status}`}`, 502);
+    if (data.id) ids.push(data.id);
+  }
+  return ids;
+}
+
+async function discordRemind(req: Request) {
+  const given = req.headers.get("x-cron-secret") ?? "";
+  if (!given) throw new AppError("forbidden", 403);
+  const { data: ok } = await db.rpc("rb_cron_ok", { p_secret: given });
+  if (ok !== true) throw new AppError("forbidden", 403);
+  const s = await loadSettings();
+  if (!s.discord_enabled) return { ok: true, skipped: "off" };
+  if (!discordReady()) return { ok: true, skipped: "no-webhook" };
+  const day = taipeiDate(1);
+  const { data: done } = await db.from("rb_discord_sent").select("day").eq("day", day).maybeSingle();
+  if (done) return { ok: true, skipped: "already-sent" };
+  const r = await buildReminder(day, s);
+  if (!r) return { ok: true, skipped: "no-records" };
+  const ids = await postWebhook(r.text, r.mentions);
+  await db.from("rb_discord_sent").insert({ day, message_ids: ids, mentioned: r.mentions.length, unmatched: r.unmatched });
+  await audit(null, "discord_remind", "rb_discord_sent", day, { mentioned: r.mentions.length, unmatched: r.unmatched });
+  return { ok: true, sent: ids.length };
+}
+
+// 後台「預覽下一次的提醒」：不發送，只回傳訊息內容和還沒填 DC 編號的人
+async function adminDiscordPreview(req: Request) {
+  await requireAdmin(req);
+  const s = await loadSettings();
+  const { data: next } = await db.from("rb_records").select("reimbursement_date")
+    .gte("reimbursement_date", taipeiDate(1)).in("status", ["submitted", "approved"]).order("reimbursement_date").limit(1);
+  const day = (next?.[0]?.reimbursement_date as string | undefined) ?? null;
+  const r = day ? await buildReminder(day, s) : null;
+  return { ok: true, ready: discordReady(), enabled: s.discord_enabled, channel: s.discord_channel, day,
+    text: r?.preview ?? "", mentioned: r?.mentions.length ?? 0, unmatched: r?.unmatched ?? [] };
+}
+
+// 一次性：用官方機器人（不是個人帳號）讀一次伺服器成員，照「DC 暱稱＝本名」幫大家帶入 DC 編號。
+// 機器人金鑰暫時放在 Secrets 的 DISCORD_BOT_TOKEN，用完可以刪掉；平常的提醒只用 Webhook。
+type Member = { nick?: string | null; user: { id: string; username: string; global_name?: string | null; bot?: boolean } };
+const nameTokens = (x: string | null | undefined) =>
+  String(x ?? "").split(/[\s|｜/／\-_－–—・·.,，、()（）\[\]【】「」]+/).filter(Boolean);
+async function adminDiscordMatch(req: Request, body: Record<string, unknown>) {
+  const caller = await requireAdmin(req);
+  const token = env("DISCORD_BOT_TOKEN").trim();
+  if (token.length < 40) throw new AppError("還沒放機器人金鑰（DISCORD_BOT_TOKEN）", 400);
+  const s = await loadSettings();
+  const guild = String(s.discord_guild_id ?? "");
+  if (!/^\d{15,22}$/.test(guild)) throw new AppError("還沒設定 DC 伺服器", 400);
+  const headers = { Authorization: `Bot ${token}`, "User-Agent": "NCCUSA-reimbursement (https://nccusa.github.io, 1)" };
+  const members: Member[] = [];
+  let after = "0";
+  for (let page = 0; page < 10; page++) {
+    const res = await fetch(`https://discord.com/api/v10/guilds/${guild}/members?limit=1000&after=${after}`, { headers });
+    const data = await res.json().catch(() => null) as Member[] | { message?: string } | null;
+    if (!res.ok) {
+      const msg = (data as { message?: string })?.message ?? `HTTP ${res.status}`;
+      throw new AppError(res.status === 403
+        ? "機器人沒有讀成員名單的權限：請到 DC 開發者後台的 Bot 頁面打開「SERVER MEMBERS INTENT」"
+        : `DC 回應錯誤：${msg}`, 502);
+    }
+    const list = data as Member[];
+    members.push(...list.filter((m) => !m.user.bot));
+    if (list.length < 1000) break;
+    after = list[list.length - 1].user.id;
+  }
+  const overwrite = body.overwrite === true;
+  const { data: profs } = await db.from("rb_profiles").select("id, full_name, discord_id, status").neq("status", "disabled");
+  const matched: string[] = [];
+  const missing: string[] = [];
+  const ambiguous: string[] = [];
+  for (const p of (profs ?? []) as Array<{ id: string; full_name: string; discord_id: string | null }>) {
+    if (p.discord_id && !overwrite) continue;
+    const name = p.full_name.replace(/\s+/g, "");
+    const names = (m: Member) => [m.nick, m.user.global_name, m.user.username];
+    let hits = members.filter((m) => names(m).some((x) => x === name || nameTokens(x).includes(name)));
+    if (!hits.length && name.length >= 3) hits = members.filter((m) => names(m).some((x) => String(x ?? "").replace(/\s+/g, "").includes(name)));
+    const uniq = [...new Map(hits.map((m) => [m.user.id, m])).values()];
+    if (uniq.length === 1) {
+      await db.from("rb_profiles").update({ discord_id: uniq[0].user.id }).eq("id", p.id);
+      matched.push(p.full_name);
+    } else if (uniq.length > 1) ambiguous.push(p.full_name);
+    else missing.push(p.full_name);
+  }
+  await audit(caller.id, "discord_match", "rb_profiles", null, { members: members.length, matched: matched.length, missing, ambiguous });
+  return { ok: true, members: members.length, matched, missing, ambiguous };
+}
+
 async function cron(req: Request) {
   const given = req.headers.get("x-cron-secret") ?? "";
   if (!given) throw new AppError("forbidden", 403);
@@ -580,6 +748,9 @@ Deno.serve(async (req: Request) => {
       case "admin-term-reset": return json(await adminTermReset(req, body));
       case "admin-set-password": return json(await adminSetPassword(req, body));
       case "cron": return json(await cron(req));
+      case "discord-remind": return json(await discordRemind(req));
+      case "admin-discord-preview": return json(await adminDiscordPreview(req));
+      case "admin-discord-match": return json(await adminDiscordMatch(req, body));
       default: return json({ error: "未知的操作" }, 400);
     }
   } catch (e) {

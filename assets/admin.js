@@ -811,7 +811,7 @@
         </div>
         <span class="text-[15px] font-semibold text-ink-2">${esc(ROLE_LABEL[u.role] || u.role)}</span>
       </div>
-      <div class="mt-3 flex flex-wrap items-end gap-x-5 gap-y-3">${roleSel}${special}<div class="flex flex-wrap gap-2 sm:ml-auto">${actions}</div></div>
+      <div class="mt-3 flex flex-wrap items-end gap-x-5 gap-y-3">${roleSel}${u.status !== 'disabled' ? `<div><label class="label" for="dcc-${id}">DC 編號</label><input class="input w-[12rem] tabular-nums" id="dcc-${id}" data-user-dc="${id}" value="${esc(u.discord_id || '')}" inputmode="numeric" maxlength="22" placeholder="未填" autocomplete="off"></div>` : ''}${special}<div class="flex flex-wrap gap-2 sm:ml-auto">${actions}</div></div>
     </article>`;
   }
 
@@ -833,6 +833,7 @@
     const when = u.status === 'disabled' ? `停用 ${fmtTime(u.disabled_at).slice(0, 10)}${u.disabled_reason ? `（${esc(u.disabled_reason)}）` : ''}` : `註冊 ${fmtTime(u.created_at).slice(0, 10)}`;
     return `<tr><td class="font-semibold whitespace-nowrap">${esc(u.full_name)}${self ? '<span class="font-normal text-ink-2">（你）</span>' : ''}</td>
       <td class="whitespace-nowrap">${esc(titleOf(u))}</td><td class="break-all">${esc(u.email)}</td><td>${role}</td><td>${special}</td>
+      <td>${u.status === 'disabled' ? '—' : `<label class="sr-only" for="dc-${id}">${esc(u.full_name)} 的 DC 編號</label><input class="input min-h-[44px] py-1.5 w-[11.5rem] tabular-nums" id="dc-${id}" data-user-dc="${id}" value="${esc(u.discord_id || '')}" inputmode="numeric" maxlength="22" placeholder="未填" autocomplete="off">`}</td>
       <td class="text-ink-2 whitespace-nowrap">${when}</td><td><div class="flex justify-end gap-1">${actions}</div></td></tr>`;
   }
 
@@ -850,17 +851,30 @@
     if (!rows.length) { list.innerHTML = emptyHtml(empty); return; }
     list.innerHTML = `<div class="dt-wrap hidden lg:block"><table class="dt">
         <caption class="sr-only">${esc(USER_TABS.find((t) => t.key === A.userTab).label)}的帳號</caption>
-        <thead><tr><th scope="col">姓名</th><th scope="col">部門職位</th><th scope="col">信箱</th><th scope="col">角色</th><th scope="col">例會授權日登記</th><th scope="col">日期</th><th scope="col"><span class="sr-only">動作</span></th></tr></thead>
+        <thead><tr><th scope="col">姓名</th><th scope="col">部門職位</th><th scope="col">信箱</th><th scope="col">角色</th><th scope="col">例會授權日登記</th><th scope="col">DC 編號</th><th scope="col">日期</th><th scope="col"><span class="sr-only">動作</span></th></tr></thead>
         <tbody>${rows.map(userRow).join('')}</tbody></table></div>
       <div class="lg:hidden space-y-3">${rows.map(userCard).join('')}</div>`;
   }
 
   async function onUserChange(e) {
     const t = e.target;
-    const id = t.dataset.userRole || t.dataset.userSpecial;
+    const id = t.dataset.userRole || t.dataset.userSpecial || t.dataset.userDc;
     if (!id) return;
     const u = A.users.find((x) => x.id === id);
     if (!u) return;
+    if (t.dataset.userDc) {
+      const val = t.value.replace(/\s+/g, '');
+      clearErrors(t.closest('td, div') || t.parentElement);
+      if (val && !/^\d{15,22}$/.test(val)) { setFieldError(t, 'DC 使用者編號是 15～22 位數字'); return; }
+      try {
+        const rows = await q(sb.from('rb_profiles').update({ discord_id: val || null }).eq('id', id).select('id'));
+        if (!rows?.length) throw new Error('沒有權限修改');
+        u.discord_id = val || null;
+        t.value = val;
+        toast(val ? `已記下 ${u.full_name} 的 DC 編號` : `已清除 ${u.full_name} 的 DC 編號`);
+      } catch (err) { toast(errText(err), 'error'); t.value = u.discord_id || ''; }
+      return;
+    }
     if (t.dataset.userRole) {
       const role = t.value;
       if (role === 'admin') {
@@ -1337,6 +1351,43 @@
 
   const CARRY_KEYS = [['common', '每一筆都要帶'], ['reimburse', '事後報帳'], ['advance', '預先支用'], ['transfer', '匯款申請'], ['income', '報收入'], ['meal', '科目有「餐」字時']];
 
+  /* ---------------- DC 報帳提醒 ---------------- */
+  async function drawDiscordStatus() {
+    const box = $('#discord-status');
+    if (!box) return;
+    await loadUsers();
+    const active = A.users.filter((u) => u.status === 'active');
+    const filled = active.filter((u) => u.discord_id).length;
+    box.innerHTML = `已填 DC 編號：<strong>${filled}</strong> / ${active.length} 人<span class="text-ink-2">（沒填的人提醒裡只會寫名字，不會 @；可以到「人員」頁補）</span>`;
+  }
+  async function discordPreview(el) {
+    await withBusy(el, async () => {
+      const box = $('#discord-result');
+      try {
+        const r = await api({ action: 'admin-discord-preview' });
+        const head = r.ready ? '<p class="text-[15px]">Webhook：<strong>已設定</strong></p>'
+          : '<p class="notice-warn">Webhook 還沒設定，提醒不會發出去。</p>';
+        if (!r.day) { box.innerHTML = `${head}<p class="text-ink-2 mt-2">目前沒有之後的報帳日有人登記，等有人登記後就能預覽。</p>`; return; }
+        box.innerHTML = `${head}
+          <p class="mt-2 text-[15px] text-ink-2">下一次會在 ${fmtDay(RB.addDays(r.day, -1))} 20:00 發出（${fmtDay(r.day)} 報帳）・會 @ ${r.mentioned} 人${r.unmatched.length ? `・沒有 DC 編號：${esc(r.unmatched.join('、'))}` : ''}</p>
+          <pre class="mt-2 whitespace-pre-wrap break-words font-sans text-[15px] bg-canvas border border-line rounded-ctl p-3">${esc(r.text)}</pre>`;
+      } catch (e) { box.innerHTML = `<p class="notice-error">${esc(errText(e))}</p>`; }
+    });
+  }
+  async function discordMatch(el) {
+    await withBusy(el, async () => {
+      const box = $('#discord-result');
+      try {
+        const r = await api({ action: 'admin-discord-match' });
+        box.innerHTML = `<div class="notice-ok">讀了 ${r.members} 位 DC 成員，帶入 ${r.matched.length} 人的編號。</div>
+          ${r.ambiguous.length ? `<p class="mt-2 text-[15px]"><strong>有好幾個人同名、沒有自動帶入：</strong>${esc(r.ambiguous.join('、'))}</p>` : ''}
+          ${r.missing.length ? `<p class="mt-2 text-[15px]"><strong>DC 上找不到暱稱是本名的人：</strong>${esc(r.missing.join('、'))}<span class="text-ink-2">（可以請他把 DC 暱稱改成本名再帶一次，或到「人員」頁手動填）</span></p>` : ''}`;
+        A.users = null;
+        drawDiscordStatus();
+      } catch (e) { box.innerHTML = `<p class="notice-error">${esc(errText(e))}</p>`; }
+    });
+  }
+
   async function renderSettings() {
     const [s, paused] = await Promise.all([
       q(sb.from('rb_settings').select('*').eq('id', 1).single()),
@@ -1360,6 +1411,8 @@
     set('set-slot', String(s.slot_minutes || 15));
     set('set-finance-email', s.finance_email);
     set('set-cap', s.email_cap_24h);
+    $('#set-discord-on').checked = Boolean(s.discord_enabled);
+    drawDiscordStatus();
     $('#set-reminder').checked = Boolean(s.reminder_enabled);
     $('#set-notify-done').checked = Boolean(s.notify_done);
     const periods = await budgetPeriods();
@@ -1459,6 +1512,7 @@
       slot_minutes: Number(v('set-slot')), finance_email: v('set-finance-email').trim().toLowerCase(), email_cap_24h: cap,
       reminder_enabled: $('#set-reminder').checked, notify_done: $('#set-notify-done').checked,
       budget_period: period, privacy_notice: privacy, carry_list: carry,
+      discord_enabled: $('#set-discord-on').checked,
     };
     await withBusy(form.querySelector('[type=submit]'), async () => {
       try {
@@ -1712,6 +1766,8 @@
     'quick-approve': (el) => { A.lastOpen = el.dataset.id; return simpleAction(el, () => rpc('rb_review_record', { p_id: el.dataset.id, p_action: 'approve' }), `已審核通過 ${el.dataset.id}`, { mail: false }); },
     'quick-pay': (el) => { A.lastOpen = el.dataset.id; return simpleAction(el, () => rpc('rb_pay_record', { p_id: el.dataset.id }), `${el.dataset.id} 已完成`); },
     'print-sheet': () => printSheet(),
+    'discord-preview': (el) => discordPreview(el),
+    'discord-match': (el) => discordMatch(el),
     'print-forms-group': (el) => { const ids = el.dataset.ids.split(','); return window.RBForms.arrange(A.records.filter((r) => ids.includes(r.id))); },
     'open-onsite': () => openOnsite(),
     'user-approve': (el) => userStatus(el, 'approve'),
