@@ -1257,8 +1257,8 @@ function renderSuccess() {
 /* ---------------- 事件 ---------------- */
 
 const ACTIONS = {
-  'print-forms-batch': async () => { await ensureBudget(); window.RBForms.print(S.lastBatch || []); },
-  'print-forms-next': async () => { await ensureBudget(); window.RBForms.print(S.nextBatch || []); },
+  'print-forms-batch': async () => { await ensureBudget(); await window.RBForms.arrange(S.lastBatch || []); },
+  'print-forms-next': async () => { await ensureBudget(); await window.RBForms.arrange(S.nextBatch || []); },
   'show-register': () => { renderAuth('register'); $('#reg-department').focus(); },
   'show-login': () => { renderAuth('login'); $('#login-email').focus(); },
   'open-forgot': () => openForgot(),

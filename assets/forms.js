@@ -1,13 +1,12 @@
 /* 依登記內容產生學生會紙本單據：報帳單、收入憑證、轉帳申請書。
-   線條位置照會辦空白單的掃描檔量出來（單位 mm），字體用標楷體；沒有標楷體的電腦（例如手機）改用霞鶩文楷。
-   黃色螢光＝當天要親手簽名或填寫的地方。單據編號、簽名欄、「以下請款人請勿填寫」都留白。 */
+   這是正式文件：線條位置照會辦空白單的掃描檔量出來（單位 mm），只用黑色，字體用標楷體；
+   沒有標楷體的電腦、手機改用同字形的全字庫正楷體（assets/fonts/twkai）。單據編號、簽名欄、「以下請款人請勿填寫」都留白。 */
 (function () {
   const { esc } = window.RB;
-  const KAI_LOCAL = ['DFKai-SB', '標楷體', 'BiauKai', 'Kaiti TC', 'STKaiti'];
-  const FONT = `${KAI_LOCAL.map((f) => `'${f}'`).join(',')},'LXGW WenKai TC',serif`;
-  const KAI_WEB = 'https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&display=swap';
+  const KAI_LOCAL = ['DFKai-SB', '標楷體', 'BiauKai'];
+  const KAI_WEB_FAMILY = 'TW-Kai NCCUSA';
+  const FONT = `${KAI_LOCAL.map((f) => `'${f}'`).join(',')},'${KAI_WEB_FAMILY}',serif`;
   const LINE = 0.25; // 線寬（mm）
-  const HI = '#fff59d'; // 螢光黃
 
   /* ---------- 數字 ---------- */
   const DIG = '零壹貳參肆伍陸柒捌玖';
@@ -46,7 +45,6 @@
   const hline = (y, x1, x2) => line(x1, y, x2, y);
   const vline = (x, y1, y2) => line(x, y1, x, y2);
   const rect = (x, y, w, h) => `<rect x="${f2(x)}" y="${f2(y)}" width="${f2(w)}" height="${f2(h)}" fill="none" stroke="#000" stroke-width="${LINE}"/>`;
-  const mark = (x, y, w, h) => `<rect x="${f2(x + 0.5)}" y="${f2(y + 0.5)}" width="${f2(w - 1)}" height="${f2(h - 1)}" fill="${HI}"/>`;
   // y 是文字的垂直中心
   function text(x, y, s, { size = 4.23, anchor = 'start', len = 0, weight = 400 } = {}) {
     if (s === '' || s == null) return '';
@@ -89,8 +87,6 @@
     const sum = total(rows);
     const slots = cnSlots(sum);
     let g = '';
-    // 螢光：要親手簽名的兩格
-    g += mark(0, 165.0, 46.2, 21.2) + mark(138.3, 165.0, W - 138.3, 21.2);
     // 標題
     g += text(122.2, 12.2, '單據編號：', { size: 3.66 });
     g += text(W / 2, 21.9, '國立政治大學學生會報帳單', { size: 8.2, anchor: 'middle', len: 99, weight: 700 });
@@ -164,7 +160,6 @@
     const sum = total(rows);
     const slots = cnSlots(sum);
     let g = '';
-    g += mark(0, 138.9, 82.4, 12.7) + mark(82.4, 138.9, W - 82.4, 12.7);
     g += text(114.1, 16.0, '單據編號：', { size: 3.66 });
     g += text(W / 2, 25.1, '國立政治大學學生會收入憑證', { size: 8.4, anchor: 'middle', len: 104, weight: 700 });
     g += rect(0, 31.1, W, 19.7) + hline(42.8, 0, W) + vline(83.0, 31.1, 42.8);
@@ -213,7 +208,6 @@
     const ys = [39.4, 51.0, 62.7, 74.4, 86.2, 97.8, 109.8, 121.5, 132.9];
     const c = (i) => (ys[i] + ys[i + 1]) / 2;
     let g = '';
-    [1, 2, 3, 6].forEach((i) => { g += mark(0, ys[i], W, ys[i + 1] - ys[i]); });
     g += text(112.3, 24.6, '單據編號：', { size: 3.66 });
     g += text(W / 2, 33.9, '國立政治大學學生會轉帳申請書', { size: 7.6, anchor: 'middle', len: 110, weight: 700 });
     g += rect(0, ys[0], W, ys[8] - ys[0]);
@@ -234,13 +228,16 @@
 
   /* ---------- 分張 ---------- */
   const chunk = (list, n) => { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; };
-  // 同一天、同一個領錢人、同部門、同類型的合成一張（一張最多 5 列）；匯款申請另外每筆一張轉帳申請書
+  const printable = (records) => records.filter((r) => ['submitted', 'approved', 'done'].includes(r.status))
+    .sort((a, b) => (a.reimbursement_date + a.arrival_time).localeCompare(b.reimbursement_date + b.arrival_time) || a.id.localeCompare(b.id));
+  const baseKey = (r) => [r.reimbursement_date, r.payee, r.department, r.kind].join('|');
+  // 同一天、同一個領錢人、同部門、同類型，而且申請人選了同一張的，印在同一張（一張最多 5 列，超過自動接下一張）；
+  // 匯款申請另外每筆一張轉帳申請書
   function build(records) {
-    const rows = records.filter((r) => ['submitted', 'approved', 'done'].includes(r.status))
-      .sort((a, b) => (a.reimbursement_date + a.arrival_time).localeCompare(b.reimbursement_date + b.arrival_time) || a.id.localeCompare(b.id));
+    const rows = printable(records);
     const groups = new Map();
     for (const r of rows) {
-      const k = [r.reimbursement_date, r.payee, r.department, r.kind].join('|');
+      const k = `${baseKey(r)}|${r.sheet_no || 1}`;
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(r);
     }
@@ -253,7 +250,7 @@
     return { html: pages.join(''), count: pages.length };
   }
 
-  /* ---------- 字體：有標楷體就用；沒有就先載入霞鶩文楷再列印 ---------- */
+  /* ---------- 字體：有標楷體就用；沒有就先載入全字庫正楷體再列印 ---------- */
   function hasLocalKai() {
     const c = document.createElement('canvas').getContext('2d');
     const probe = '國立政治大學學生會報帳單';
@@ -261,25 +258,83 @@
     const base = c.measureText(probe).width;
     return KAI_LOCAL.some((f) => { c.font = `40px '${f}', monospace`; return c.measureText(probe).width !== base; });
   }
-  async function ensureFont() {
+  async function ensureFont(html) {
     if (hasLocalKai()) return;
     if (!document.getElementById('kai-web')) {
       const l = document.createElement('link');
       l.id = 'kai-web';
       l.rel = 'stylesheet';
-      l.href = KAI_WEB;
+      l.href = 'assets/fonts/twkai/twkai.css';
       document.head.appendChild(l);
-      await new Promise((ok) => { l.onload = ok; l.onerror = ok; setTimeout(ok, 4000); });
+      await new Promise((ok) => { l.onload = ok; l.onerror = ok; setTimeout(ok, 5000); });
     }
-    const sample = '國立政治大學學生會報帳單收入憑證轉帳申請書請款人主辦單位日期類款科目名稱金額總計新台幣萬仟佰拾元整大寫零壹貳參肆伍陸柒捌玖簽名會計長財務部部長領後以下勿填寫支付收據回差額核定憑證黏貼於背經手現金入庫摘要受銀行分號戶阿拉伯數字申事預先用附並於二週內繳轉明0123456789$，、（）：';
-    await Promise.race([document.fonts.load("16px 'LXGW WenKai TC'", sample).catch(() => {}), new Promise((ok) => setTimeout(ok, 6000))]);
+    // 只下載這幾張單用得到的字
+    const chars = [...new Set((html || '').replace(/<[^>]+>/g, '').replace(/&[a-z]+;/g, ''))].join('');
+    const want = [`16px '${KAI_WEB_FAMILY}'`, `bold 16px '${KAI_WEB_FAMILY}'`];
+    await Promise.race([Promise.all(want.map((f) => document.fonts.load(f, chars).catch(() => {}))), new Promise((ok) => setTimeout(ok, 15000))]);
+  }
+
+  /* ---------- 分張：讓申請人決定哪幾筆印在同一張 ---------- */
+  const docName = (r) => (r.kind === 'income' ? '收入憑證' : `報帳單・${{ reimburse: '事後報帳', advance: '預先支用', transfer: '轉帳申請' }[r.kind] || ''}`);
+  async function arrange(records) {
+    const RB = window.RB;
+    const rows = printable(records);
+    if (!rows.length) { RB.toast('沒有可以列印的單（已取消、退件的不會印）', 'warn'); return; }
+    const groups = [];
+    for (const r of rows) {
+      let g = groups.find((x) => x.key === baseKey(r));
+      if (!g) groups.push(g = { key: baseKey(r), items: [] });
+      g.items.push(r);
+    }
+    if (!groups.some((g) => g.items.length > 1)) { await print(rows); return; }
+    const sel = (r, n) => `<select class="input w-auto min-w-[7.5rem] py-1.5" id="sh-${esc(r.id)}" data-sheet-for="${esc(r.id)}" autocomplete="off">${
+      Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${(r.sheet_no || 1) === i + 1 ? 'selected' : ''}>第 ${i + 1} 張</option>`).join('')}</select>`;
+    const body = `<p class="text-ink-2">同一張只能放同一個領錢人、同部門、同類型的單，一張最多 5 筆。選好每一筆要印在第幾張，系統就照這樣產生，到會辦印出來、本人簽名就可以核銷。</p>
+      ${groups.map((g, gi) => {
+        const r0 = g.items[0];
+        return `<section class="space-y-2" data-group="${gi}">
+          <h3 class="font-bold">${esc(docName(r0))}<span class="font-normal text-ink-2">・${RB.fmtDay(r0.reimbursement_date)}・領錢人 ${esc(r0.payee)}・${esc(r0.department)}</span></h3>
+          <div class="ls">${g.items.map((r) => `<div class="px-3 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <span class="min-w-0"><span class="block font-semibold break-words">${esc(r.account_name)}</span>
+              <span class="text-[15px] text-ink-2 tabular-nums">${esc(r.category_code)}・${RB.money(r.amount)}</span></span>
+            ${g.items.length > 1 ? `<span><label class="sr-only" for="sh-${esc(r.id)}">${esc(r.account_name)} 印在第幾張</label>${sel(r, g.items.length)}</span>` : '<span class="text-ink-2">第 1 張</span>'}
+          </div>`).join('')}</div>
+          <p class="text-[15px] text-ink-2" data-sum="${gi}" aria-live="polite"></p>
+        </section>`;
+      }).join('')}
+      ${groups.some((g) => g.items[0].kind === 'transfer') ? '<p class="hint">匯款申請每一筆另外附一張轉帳申請書。</p>' : ''}`;
+    const pick = (id) => Number(document.getElementById(`sh-${id}`)?.value || 1);
+    const summarize = () => groups.forEach((g, gi) => {
+      const box = document.querySelector(`[data-sum="${gi}"]`);
+      if (!box || g.items.length < 2) return;
+      const by = new Map();
+      g.items.forEach((r) => { const n = pick(r.id); by.set(n, [...(by.get(n) || []), r]); });
+      const parts = [...by.entries()].sort((a, b) => a[0] - b[0]).map(([n, list]) => `第 ${n} 張 ${list.length} 筆・${RB.money(total(list))}${list.length > 5 ? '（超過 5 筆，會接到下一張）' : ''}`);
+      box.textContent = `共 ${by.size} 張：${parts.join('；')}`;
+    });
+    const ok = await RB.modal({
+      title: '報帳單怎麼分張',
+      body,
+      submitLabel: '儲存並列印',
+      onOpen: () => {
+        summarize();
+        document.getElementById('modal-body')?.addEventListener('change', (e) => { if (e.target.dataset.sheetFor) summarize(); });
+      },
+      onSubmit: async () => {
+        const changes = rows.filter((r) => document.getElementById(`sh-${r.id}`) && pick(r.id) !== (r.sheet_no || 1)).map((r) => ({ id: r.id, sheet: pick(r.id) }));
+        if (changes.length) await RB.rpc('rb_set_sheets', { p_items: changes });
+        changes.forEach((c) => { const r = rows.find((x) => x.id === c.id); if (r) r.sheet_no = c.sheet; });
+        return true;
+      },
+    });
+    if (ok) await print(rows);
   }
 
   async function print(records) {
     const { html, count } = build(records);
     if (!count) { window.RB.toast('沒有可以列印的單（已取消、退件的不會印）', 'warn'); return 0; }
     window.RB.toast('準備報帳單中…');
-    await ensureFont();
+    await ensureFont(html);
     const area = document.getElementById('print-area');
     area.innerHTML = html;
     area.classList.add('pf-mode');
@@ -289,5 +344,5 @@
     return count;
   }
 
-  window.RBForms = { build, print, cnSlots, cnSmall, ensureFont };
+  window.RBForms = { build, print, arrange, cnSlots, cnSmall, ensureFont };
 })();

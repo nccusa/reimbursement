@@ -1712,7 +1712,7 @@
     'quick-approve': (el) => { A.lastOpen = el.dataset.id; return simpleAction(el, () => rpc('rb_review_record', { p_id: el.dataset.id, p_action: 'approve' }), `已審核通過 ${el.dataset.id}`, { mail: false }); },
     'quick-pay': (el) => { A.lastOpen = el.dataset.id; return simpleAction(el, () => rpc('rb_pay_record', { p_id: el.dataset.id }), `${el.dataset.id} 已完成`); },
     'print-sheet': () => printSheet(),
-    'print-forms-group': (el) => { const ids = el.dataset.ids.split(','); window.RBForms.print(A.records.filter((r) => ids.includes(r.id))); },
+    'print-forms-group': (el) => { const ids = el.dataset.ids.split(','); return window.RBForms.arrange(A.records.filter((r) => ids.includes(r.id))); },
     'open-onsite': () => openOnsite(),
     'user-approve': (el) => userStatus(el, 'approve'),
     'user-reject': (el) => userReject(el),
