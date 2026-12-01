@@ -1,6 +1,8 @@
 // 政大學生會財務部報帳系統：後端 API
 // - 註冊（待財務部核准）、忘記密碼、管理員操作（核准／停用帳號、換屆、重設密碼）
-// - 寄信：和聖誕露天電影院同一套做法——信件放進佇列，透過學生會 Gmail（Gmail API，只有寄信權限）寄出；
+// - 寄信：信件放進佇列，用學生會 Gmail 寄出。兩種寄法擇一（Secrets 有設哪個就用哪個，Apps Script 優先）：
+//   a. Google Apps Script 寄信小幫手（google-apps-script/寄信小幫手.gs）：GAS_URL、GAS_KEY
+//   b. Gmail API（和聖誕露天電影院同一套）：GMAIL_CLIENT_ID、GMAIL_CLIENT_SECRET、GMAIL_REFRESH_TOKEN、GMAIL_FROM
 //   pg_cron 每 5 分鐘帶 Vault 裡的排程密碼呼叫一次（action: "cron"），送出／取消後前端也會請它立刻寄。
 // - 所有金鑰都放在 Supabase 的 Edge Function Secrets，不寫進程式碼（這份程式碼在公開的 GitHub repo）。
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -189,6 +191,39 @@ function gmailReady(): boolean {
   return Boolean(env("GMAIL_CLIENT_ID") && env("GMAIL_CLIENT_SECRET") && env("GMAIL_REFRESH_TOKEN") && env("GMAIL_FROM"));
 }
 
+function gasReady(): boolean {
+  return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(env("GAS_URL")) && env("GAS_KEY").length >= 32;
+}
+
+const mailReady = () => gasReady() || gmailReady();
+
+// Apps Script 網頁應用程式：POST 後 Google 會轉址到結果頁，fetch 會自動跟著轉址拿到 JSON
+async function gasSend(to: string, subject: string, body: string, replyTo: string) {
+  if (/[\r\n]/.test(to) || /[\r\n]/.test(subject)) throw new Error("標頭含有換行字元");
+  const r = await fetch(env("GAS_URL"), {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({ key: env("GAS_KEY"), to, subject, body, replyTo, name: env("GMAIL_FROM_NAME") || "政大學生會財務部" }),
+    redirect: "follow",
+  });
+  const text = await r.text();
+  let d: { ok?: boolean; error?: string };
+  try {
+    d = JSON.parse(text);
+  } catch (_) {
+    throw new Error(`GAS_AUTH:Apps Script 回應不是 JSON（${r.status}），請確認部署成「網頁應用程式」、存取權是「所有人」`);
+  }
+  if (!d.ok) throw new Error(d.error === "forbidden" ? "GAS_AUTH:Apps Script 金鑰不符，請確認 GAS_KEY" : `Apps Script：${d.error}`);
+}
+
+type Sender = (to: string, subject: string, body: string, replyTo: string) => Promise<void>;
+
+async function makeSender(): Promise<Sender> {
+  if (gasReady()) return gasSend;
+  const token = await gmailToken();
+  return (to, subject, body, replyTo) => gmailSend(token, to, subject, body, replyTo);
+}
+
 async function gmailToken(): Promise<string> {
   const r = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -233,25 +268,25 @@ async function financeEmail(): Promise<string> {
 
 // 把佇列裡已核准的信寄出（每日上限由資料庫 rb_claim_emails 控制）
 async function flushQueue(max: number) {
-  if (!gmailReady()) return { sent: 0, failed: 0, skipped: "Gmail 尚未授權，信件先留在佇列" };
+  if (!mailReady()) return { sent: 0, failed: 0, skipped: "寄信尚未設定（Apps Script 或 Gmail），信件先留在佇列" };
   const { data: batch, error } = await db.rpc("rb_claim_emails", { p_max: max });
   if (error) throw new Error(error.message);
   if (!batch?.length) return { sent: 0, failed: 0 };
 
-  let token: string;
+  let send: Sender;
   try {
-    token = await gmailToken();
+    send = await makeSender();
   } catch (e) {
     for (const m of batch) await db.rpc("rb_finish_email", { p_id: m.id, p_ok: false, p_error: String(e) });
-    await notifyDiscord("⚠️【報帳系統寄信】Gmail 授權失效，信件暫停寄出。\n處理步驟：\n1. 打開報帳系統後台「系統寄信紀錄中心」確認失敗的信\n2. 請 Claude 協助重新授權 Gmail\n3. 授權完成後，在寄信紀錄按「重新寄送失敗的信」");
-    return { sent: 0, failed: batch.length, error: "Gmail 授權失效" };
+    await notifyDiscord("⚠️【報帳系統寄信】寄信設定失效，信件暫停寄出。\n處理步驟：\n1. 打開報帳系統後台「寄信」確認失敗的信\n2. 請 Claude 協助檢查寄信設定\n3. 修好後，在寄信紀錄按「重新寄送失敗的信」");
+    return { sent: 0, failed: batch.length, error: "寄信設定失效" };
   }
 
   const replyTo = await financeEmail();
   let sent = 0, failed = 0;
   for (const m of batch) {
     try {
-      await gmailSend(token, m.to_email, m.subject, m.body, replyTo);
+      await send(m.to_email, m.subject, m.body, replyTo);
       await db.rpc("rb_finish_email", { p_id: m.id, p_ok: true, p_error: null });
       sent++;
     } catch (e) {
@@ -260,7 +295,7 @@ async function flushQueue(max: number) {
     }
   }
   if (failed) {
-    await notifyDiscord(`⚠️【報帳系統寄信】這一輪有 ${failed} 封寄送失敗（成功 ${sent} 封）。\n處理步驟：\n1. 打開報帳系統後台「系統寄信紀錄中心」查看原因\n2. 修正後按「重新寄送失敗的信」`);
+    await notifyDiscord(`⚠️【報帳系統寄信】這一輪有 ${failed} 封寄送失敗（成功 ${sent} 封）。\n處理步驟：\n1. 打開報帳系統後台「寄信」查看原因\n2. 修正後按「重新寄送失敗的信」`);
   }
   return { sent, failed };
 }
@@ -373,7 +408,7 @@ async function resetRequest(req: Request, body: Record<string, unknown>) {
   if (existing && Date.now() - new Date(existing.last_sent_at).getTime() < 60 * 1000) {
     throw new AppError("剛剛已寄出驗證碼，請等 1 分鐘後再重新寄送", 429);
   }
-  if (!gmailReady()) throw new AppError("目前無法寄出驗證碼，請直接聯繫財務部協助重設密碼", 503);
+  if (!mailReady()) throw new AppError("目前無法寄出驗證碼，請直接聯繫財務部協助重設密碼", 503);
   const { data: left } = await db.rpc("rb_emails_left_24h");
   if ((left ?? 0) <= 0) throw new AppError("今天的寄信額度已用完，請直接聯繫財務部協助重設密碼", 503);
 
@@ -403,8 +438,8 @@ async function resetRequest(req: Request, body: Record<string, unknown>) {
   }).select("id").single();
   const logId = logRow?.id;
   try {
-    const token = await gmailToken();
-    await gmailSend(token, prof.email, subject, render(code), await financeEmail());
+    const send = await makeSender();
+    await send(prof.email, subject, render(code), await financeEmail());
     await db.rpc("rb_finish_email", { p_id: logId, p_ok: true, p_error: null });
   } catch (e) {
     await db.rpc("rb_finish_email", { p_id: logId, p_ok: false, p_error: String(e) });
