@@ -203,10 +203,12 @@ dialog::backdrop { background: rgba(19, 28, 46, 0.55); }
   .sheet-head { @apply flex items-start justify-between gap-3 px-5 sm:px-6 py-4 border-b border-line; }
   .sheet-body { @apply flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-5; }
   .sheet-foot { @apply px-5 sm:px-6 py-4 border-t border-line bg-white flex flex-wrap gap-3 justify-end; }
-  .modal { @apply w-[min(92vw,560px)] bg-white rounded-card shadow-2xl; }
-  .modal-head { @apply flex items-start justify-between gap-3 px-6 pt-5 pb-3; }
-  .modal-body { @apply px-6 pb-2 space-y-4; }
-  .modal-foot { @apply px-6 py-5 flex flex-wrap gap-3 justify-end; }
+  /* 內容比螢幕高時，中間捲動，上下的標題和按鈕固定看得到 */
+  .modal { @apply w-[min(92vw,560px)] bg-white rounded-card shadow-2xl flex flex-col; max-height: calc(100vh - 2rem); max-height: calc(100dvh - 2rem); }
+  .modal-head { @apply flex items-start justify-between gap-3 px-6 pt-5 pb-3 shrink-0; }
+  .modal-body { @apply px-6 pb-2 pt-1 space-y-4 overflow-y-auto min-h-0 flex-1; overscroll-behavior: contain; }
+  .modal-foot { @apply px-6 py-5 flex flex-wrap gap-3 justify-end shrink-0; }
+  .modal-foot:empty { @apply hidden; }
   .icon-btn {
     @apply inline-flex items-center justify-center w-11 h-11 rounded-xl text-ink-2 hover:bg-neutral-100 cursor-pointer;
   }

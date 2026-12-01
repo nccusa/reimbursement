@@ -1002,7 +1002,9 @@
     if (!S.budget) $('#budget-list').innerHTML = loadingHtml;
     await RB.ensureBudget(true);
     const list = S.budget || [];
-    $('#budget-sub').textContent = `預算期別 ${S.settings?.budget_period || '—'}・${list.length} 個科目・金額跟著報帳即時更新`;
+    const before = sum(list.filter((b) => !b.is_income), (b) => b.used_before);
+    $('#budget-sub').textContent = `預算期別 ${S.settings?.budget_period || '—'}・${list.length} 個科目・金額跟著報帳即時更新${
+      before ? `・已核銷含對帳 Excel 紀錄 ${money(before)}` : ''}`;
     if (A.budget.dept && !RB.budgetDepts().includes(A.budget.dept)) A.budget.dept = '';
     $('#budget-dept').innerHTML = `<option value="">全部部門</option>${RB.budgetDepts().map((d) => `<option ${d === A.budget.dept ? 'selected' : ''}>${esc(d)}</option>`).join('')}`;
     $('#budget-search').value = A.budget.search;
@@ -1032,6 +1034,9 @@
     const pct = (b) => (Number(b.budget_amount) > 0 ? Math.round(((Number(b.budget_amount) - Number(b.remaining)) / Number(b.budget_amount)) * 100) : 0);
     const usage = (b) => `<span class="usage"><span class="usage-bar ${Number(b.remaining) < 0 ? 'over' : ''}"><span style="width:${Math.max(0, Math.min(100, pct(b)))}%"></span></span><span class="tabular-nums w-11 text-right">${pct(b)}%</span></span>`;
     const remCls = (b) => (Number(b.remaining) < 0 ? 'font-bold text-red-800' : '');
+    // 有核銷或登記的科目，金額可以點開看哪天報了多少
+    const hasHist = (b) => Number(b.used) || Number(b.pending);
+    const usedCell = (b) => (hasHist(b) ? `<button type="button" class="link-btn tabular-nums min-h-[32px]" data-action="budget-history" data-id="${b.id}">${money(b.used)}<span class="sr-only">，看${esc(b.name)}的核銷紀錄</span></button>` : money(b.used));
     // 支出依部門分組，收入另外一組放最後
     const expRows = rows.filter((b) => !b.is_income);
     const incRows = rows.filter((b) => b.is_income);
@@ -1044,9 +1049,9 @@
           <td class="num">${money(sum(g.items, (b) => b.pending))}</td><td class="num">${money(sum(g.items, (b) => b.remaining))}</td><td></td>${edit ? '<td></td>' : ''}</tr>`;
     const itemRow = (b) => `<tr>
         <td class="code">${esc(b.category_code)}</td><td>${esc(b.name)}</td>
-        <td class="num">${money(b.budget_amount)}</td><td class="num">${money(b.used)}</td><td class="num">${money(b.pending)}</td>
+        <td class="num">${money(b.budget_amount)}</td><td class="num">${usedCell(b)}</td><td class="num">${money(b.pending)}</td>
         <td class="num ${remCls(b)}">${b.is_income ? '' : money(b.remaining)}</td><td>${b.is_income ? '' : usage(b)}</td>
-        ${edit ? `<td class="text-right"><button type="button" class="link-btn min-h-[32px]" data-action="budget-edit" data-id="${b.id}" aria-label="編輯 ${esc(b.name)}">編輯</button></td>` : ''}</tr>`;
+        ${edit ? `<td class="text-right"><button type="button" class="link-btn min-h-[32px] whitespace-nowrap" data-action="budget-edit" data-id="${b.id}" aria-label="編輯 ${esc(b.name)}">編輯</button></td>` : ''}</tr>`;
     list.innerHTML = `<div class="dt-wrap hidden lg:block"><table class="dt">
         <caption class="sr-only">預算科目，依部門分組，共 ${rows.length} 個</caption>
         <thead><tr><th scope="col">代碼</th><th scope="col">科目</th><th scope="col" class="num">預算</th><th scope="col" class="num">已核銷</th><th scope="col" class="num">審核中</th>
@@ -1054,7 +1059,8 @@
         <tbody>${groups.map((g) => grpRow(g) + g.items.map(itemRow).join('')).join('')}</tbody></table></div>
       <div class="ls lg:hidden">${groups.map((g) => `<div class="ls-grp"><span>${esc(g.label)}・${g.items.length} 項</span><span class="tabular-nums">${g.income ? '' : `剩 ${money(sum(g.items, (b) => b.remaining))}`}</span></div>${
         g.items.map((b) => `<div class="px-4 py-2"><div class="ls-line items-center"><span class="min-w-0"><span class="text-ink-2 tabular-nums">${esc(b.category_code)}</span>　${esc(b.name)}</span>
-          ${edit ? `<button type="button" class="link-btn min-h-[44px] shrink-0 whitespace-nowrap" data-action="budget-edit" data-id="${b.id}" aria-label="編輯 ${esc(b.name)}">編輯</button>` : ''}</div>
+          <span class="flex gap-3 shrink-0">${hasHist(b) ? `<button type="button" class="link-btn min-h-[44px] whitespace-nowrap" data-action="budget-history" data-id="${b.id}" aria-label="${esc(b.name)}的核銷紀錄">紀錄</button>` : ''}${
+            edit ? `<button type="button" class="link-btn min-h-[44px] whitespace-nowrap" data-action="budget-edit" data-id="${b.id}" aria-label="編輯 ${esc(b.name)}">編輯</button>` : ''}</span></div>
           <div class="ls-line text-[15px]"><span class="text-ink-2 tabular-nums min-w-0">${b.is_income ? `預估 ${money(b.budget_amount)}・已入帳 ${money(b.used)}` : `預算 ${money(b.budget_amount)}・剩 <span class="${remCls(b)}">${money(b.remaining)}</span>`}</span>${b.is_income ? '' : usage(b)}</div></div>`).join('')}`).join('')}</div>`;
   }
 
@@ -1100,6 +1106,165 @@
       },
     });
     if (ok) { toast('科目已更新'); await renderBudget(); }
+  }
+
+  // 科目明細：對帳 Excel 的紀錄 + 系統裡的報帳
+  async function budgetHistory(el) {
+    const b = RB.budgetById(el.dataset.id);
+    if (!b) return;
+    const period = S.settings?.budget_period || '';
+    const [led, recs] = await Promise.all([
+      q(sb.from('rb_budget_ledger').select('entry_date,amount,note').eq('period', period).eq('category_code', b.category_code).order('entry_date')).catch(() => []),
+      q(sb.from('rb_records').select('id,reimbursement_date,payee,amount,actual_amount,status').eq('budget_item_id', b.id).in('status', ['submitted', 'approved', 'done']).order('reimbursement_date')).catch(() => []),
+    ]);
+    const rows = [
+      ...(led || []).map((x) => ({ date: x.entry_date, amount: x.amount, what: '對帳 Excel', who: '' })),
+      ...(recs || []).map((r) => ({ date: r.reimbursement_date, amount: r.status === 'done' ? (r.actual_amount ?? r.amount) : r.amount,
+        what: r.status === 'done' ? '系統・已核銷' : '系統・審核中', who: `${r.payee}（${r.id}）` })),
+    ].sort((x, y) => String(x.date).localeCompare(String(y.date)));
+    const body = rows.length ? `<ul class="rounded-xl border border-line divide-y divide-line" aria-label="${esc(b.name)}的核銷紀錄">${rows.map((x) => `
+        <li class="flex items-start justify-between gap-4 px-4 py-2.5"><span class="min-w-0"><span class="tabular-nums">${esc(fmtDay(x.date))}</span>
+          <span class="block text-[14px] text-ink-2">${esc(x.what)}${x.who ? `・${esc(x.who)}` : ''}</span></span>
+          <span class="tabular-nums font-semibold whitespace-nowrap">${money(x.amount)}</span></li>`).join('')}</ul>`
+      : '<p class="text-ink-2">還沒有紀錄。</p>';
+    await modal({
+      title: `${b.category_code}　${b.name}`,
+      body: `<p class="text-ink-2 tabular-nums">${b.is_income ? `預估 ${money(b.budget_amount)}・已入帳 ${money(b.used)}`
+        : `預算 ${money(b.budget_amount)}・已核銷 ${money(b.used)}・審核中 ${money(b.pending)}・剩 ${money(b.remaining)}`}</p>${body}`,
+      submitLabel: '', cancelLabel: '關閉',
+    });
+  }
+
+  // 對帳 Excel：每個部門工作表「附註」右邊，每一欄是一次報帳（上面有日期），格子裡是該科目那天報了多少
+  function parseLedgerBook(sheets) {
+    const norm = (v) => String(v ?? '').replace(/[\s　]/g, '');
+    const num = (v) => { const t = String(v ?? '').replace(/,/g, '').trim(); if (!t) return null; const n = Number(t); return Number.isFinite(n) ? n : null; };
+    const code = (v) => { const t = String(v ?? '').trim(); if (!t) return null; if (t.toUpperCase() === 'R') return 'R'; const n = Number(t); return Number.isFinite(n) ? Math.trunc(n) : null; };
+    const isSerial = (n) => n != null && Number.isInteger(n) && n >= 43831 && n <= 51136; // 2020～2039 年的 Excel 日期
+    const toDate = (n) => new Date(Date.UTC(1899, 11, 30) + n * 86400000).toISOString().slice(0, 10);
+    const colName = (c) => { let s = ''; let n = c + 1; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+    let period = '';
+    const entries = [];
+    const warns = [];
+    const used = [];
+    for (const ws of sheets) {
+      const income = /^\dR/.test(ws.name);
+      if (!income && !deptOf(ws.name.replace(/^\d+R?/, ''))) continue;
+      const rows = ws.rows;
+      let noteCol = null; let start = null;
+      for (let i = 0; i < Math.min(rows.length, 10); i += 1) {
+        const raw = rows[i] || [];
+        if (!period) {
+          const m = raw.join('').match(/第(.{1,4}?)屆第(.{1,3}?)期/);
+          if (m && cnNum(m[1]) && cnNum(m[2])) period = `${cnNum(m[1])}-${cnNum(m[2])}`;
+        }
+        raw.forEach((v, j) => { if (noteCol == null && norm(v) === '附註') noteCol = j; });
+        if (norm(raw[0]) === '類') start = i + 1;
+      }
+      if (noteCol == null || start == null) continue;
+      const width = rows.reduce((m, r) => Math.max(m, (r || []).length), 0);
+      let dateRow = null;
+      for (let i = 0; i < Math.min(start, 10) && dateRow == null; i += 1) {
+        const vals = [];
+        for (let c = noteCol + 1; c < width; c += 1) { const t = String(rows[i]?.[c] ?? '').trim(); if (t) vals.push(num(t)); }
+        if (vals.length && vals.every(isSerial)) dateRow = i;
+      }
+      if (dateRow == null) continue;
+      used.push(ws.name);
+      const colSum = {};
+      let lei = null; let kuan = null; let ke = null;
+      for (let r = start; r < rows.length; r += 1) {
+        const row = rows[r] || [];
+        const [a, b, c, d] = [0, 1, 2, 3].map((k) => code(row[k]));
+        if (a != null) lei = a;
+        if (b != null) kuan = b;
+        if (c != null && c !== 0) ke = c;
+        if (lei == null || kuan == null || ke == null) continue;
+        const leaf = d != null && d !== 0 ? `${lei}-${kuan}-${ke}-${d}` : (c != null && c !== 0 ? `${lei}-${kuan}-${ke}-0` : null);
+        if (!leaf) continue;
+        const name = String(row[4] ?? '').replace(/\s+/g, ' ').trim();
+        for (let col = noteCol + 1; col < row.length; col += 1) {
+          const v = num(row[col]);
+          if (!v) continue;
+          const dt = num(rows[dateRow]?.[col]);
+          if (!isSerial(dt)) { warns.push(`${ws.name} ${colName(col)}${r + 1} 有金額 ${money(v)}，但這一欄上面沒有日期，沒有匯入`); continue; }
+          if (!Number.isInteger(v)) warns.push(`${ws.name} ${colName(col)}${r + 1} 金額 ${v} 有小數，已四捨五入`);
+          entries.push({ sheet: ws.name, code: leaf, name, date: toDate(dt), amount: Math.round(v), col: colName(col) });
+          colSum[col] = (colSum[col] || 0) + Math.round(v);
+        }
+      }
+      // 日期下一列通常是每一欄的合計，對不起來就提醒
+      for (let col = noteCol + 1; col < width; col += 1) {
+        const dt = num(rows[dateRow]?.[col]);
+        const t = num(rows[dateRow + 1]?.[col]);
+        if (!isSerial(dt) || t == null) continue;
+        if (Math.abs(t - (colSum[col] || 0)) > 0.5) warns.push(`${ws.name} ${colName(col)} 欄（${fmtDay(toDate(dt))}）合計寫 ${money(t)}，逐筆加起來是 ${money(colSum[col] || 0)}，差 ${money((colSum[col] || 0) - t)}；系統用逐筆的金額`);
+      }
+    }
+    return { period, entries, warns, used };
+  }
+  window.__parseLedgerBook = parseLedgerBook; // 給測試用
+
+  async function budgetLedgerImport() {
+    const period = S.settings?.budget_period || '';
+    await RB.ensureBudget(true);
+    const byCode = new Map((S.budget || []).map((b) => [b.category_code, b]));
+    const now = await q(sb.from('rb_budget_ledger').select('amount').eq('period', period).eq('source', 'xlsx').limit(5000)).catch(() => []);
+    let book = null;
+    let rows = [];
+    const ok = await modal({
+      title: '更新對帳金額',
+      body: `<p class="text-ink-2">選財務部的<strong class="text-ink">對帳 Excel（總預算書，附註右邊有每次報帳的日期和金額）</strong>。系統會把每個科目「哪天報了多少」算進已核銷，剩餘預算跟著更新。</p>
+        <ul class="list-disc pl-5 text-ink-2 space-y-1">
+          <li>只讀報帳金額，<strong class="text-ink">不會改預算金額</strong>（要改預算請用「上傳預算書」）。</li>
+          <li>會整批取代上次匯入的對帳紀錄${now?.length ? `（目前 ${now.length} 筆，合計 ${money(sum(now))}）` : ''}，重複上傳不會重複算。</li>
+          <li>系統裡已核銷的報帳，如果 Excel 也有同一天、同科目、同金額的一筆，不會算兩次。</li>
+        </ul>
+        <div><label class="label" for="bl-file">對帳 Excel</label>
+          <input class="block w-full min-h-[44px] text-base file:mr-3 file:min-h-[44px] file:rounded-ctl file:border file:border-neutral-300 file:bg-white file:px-4 file:font-semibold" type="file" id="bl-file" accept=".xlsx"></div>
+        <div id="bl-preview" aria-live="polite"></div>`,
+      submitLabel: '更新',
+      onOpen: () => {
+        const show = (html) => { $('#bl-preview').innerHTML = html; };
+        $('#bl-file').addEventListener('change', async (e) => {
+          const file = e.target.files?.[0];
+          clearErrors($('#modal-body'));
+          book = null; rows = [];
+          if (!file) { show(''); return; }
+          show('<p class="text-ink-2" role="status">讀取中…</p>');
+          try {
+            if (!/\.xlsx$/i.test(file.name)) throw new Error('請選 .xlsx 檔');
+            book = parseLedgerBook(await window.readXlsx(file));
+            const missing = book.entries.filter((x) => !byCode.has(x.code));
+            rows = book.entries.filter((x) => byCode.has(x.code));
+            if (!book.entries.length) { show('<p class="notice-error">沒有讀到報帳金額。請確認是對帳用的總預算書：「附註」右邊每一欄上面有日期，格子裡是金額。</p>'); return; }
+            const exp = rows.filter((x) => !byCode.get(x.code).is_income);
+            const inc = rows.filter((x) => byCode.get(x.code).is_income);
+            const dates = rows.map((x) => x.date).sort();
+            const byDept = {};
+            for (const x of rows) { const d = byCode.get(x.code).department; byDept[d] = (byDept[d] || 0) + x.amount; }
+            const warns = [...book.warns, ...missing.map((x) => `${x.sheet} 的 ${x.code}（${x.name}）系統沒有這個科目，${money(x.amount)} 沒有匯入`)];
+            show(`<div class="rounded-xl border border-line bg-canvas p-4 space-y-2">
+                <p><strong>${rows.length}</strong> 筆：支出 ${exp.length} 筆（${money(sum(exp))}）、收入 ${inc.length} 筆（${money(sum(inc))}）</p>
+                <p class="text-ink-2">報帳日 ${esc(fmtDay(dates[0]))}～${esc(fmtDay(dates[dates.length - 1]))}</p>
+                <p class="text-ink-2">${Object.entries(byDept).sort((a, b) => b[1] - a[1]).map(([d, n]) => `${esc(d)} ${money(n)}`).join('・')}</p></div>
+              ${book.period && book.period !== period ? `<p class="notice-error mt-2">這份檔案是 ${esc(book.period)} 的，系統目前用 ${esc(period)} 的預算，請確認檔案。</p>` : ''}
+              ${warns.length ? `<div class="notice-warn mt-2"><p class="font-semibold">請核對（${warns.length}）</p><ul class="list-disc pl-5 mt-1 space-y-1">${warns.slice(0, 12).map((w) => `<li>${esc(w)}</li>`).join('')}</ul>${warns.length > 12 ? `<p>…還有 ${warns.length - 12} 項</p>` : ''}</div>` : ''}`);
+          } catch (err) {
+            show(`<p class="notice-error">${esc(errText(err))}</p>`);
+          }
+        });
+      },
+      onSubmit: async () => {
+        if (!book || !rows.length) { setFieldError($('#bl-file'), '請先選對帳 Excel'); return false; }
+        if (book.period && book.period !== period) { setFieldError($('#bl-file'), `檔案是 ${book.period} 的，和目前的預算期別 ${period} 不同`); return false; }
+        const res = await rpc('rb_replace_ledger', { p_period: period, p_rows: rows.map((x) => ({ code: x.code, date: x.date, amount: x.amount, note: `對帳 Excel ${x.sheet} ${x.col} 欄` })) });
+        return res || true;
+      },
+    });
+    if (!ok) return;
+    toast(`已更新 ${ok.rows ?? rows.length} 筆對帳紀錄，合計 ${money(ok.total ?? sum(rows))}`);
+    await renderBudget();
   }
 
   async function budgetAdd() {
@@ -1777,6 +1942,8 @@
     'user-password': (el) => userPassword(el),
     'open-term-reset': () => termReset(),
     'budget-import': () => budgetImport(),
+    'budget-ledger': () => budgetLedgerImport(),
+    'budget-history': (el) => budgetHistory(el),
     'budget-add': () => budgetAdd(),
     'budget-edit': (el) => budgetEdit(el),
     'paused-remove': (el) => pausedRemove(el),
