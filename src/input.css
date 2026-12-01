@@ -81,10 +81,11 @@ body {
 }
 h1, h2, h3 { line-height: 1.25; letter-spacing: -0.01em; font-family: var(--font-heading); }
 
+/* 焦點框：用主色細線（不用黃色），滑鼠點按鈕不顯示，鍵盤操作才看得到 */
 :focus-visible {
-  outline: 3px solid #0B0C0C;
+  outline: 2px solid rgb(var(--c-brand));
   outline-offset: 2px;
-  box-shadow: 0 0 0 6px var(--focus);
+  box-shadow: none;
 }
 [id] { scroll-margin-top: 80px; }
 
@@ -132,7 +133,7 @@ dialog::backdrop { background: rgba(19, 28, 46, 0.55); }
     @apply block w-full min-h-[48px] rounded-xl border border-neutral-300 bg-white px-4 py-2.5 text-base text-ink
            placeholder:text-neutral-500 focus:border-brand;
   }
-  .input:focus-visible { outline: 3px solid #0B0C0C; outline-offset: 1px; box-shadow: 0 0 0 6px var(--focus); }
+  .input:focus, .input:focus-visible { outline: none; border-color: rgb(var(--c-brand)); box-shadow: 0 0 0 3px rgb(var(--c-brand) / 0.18); }
   .input[aria-invalid="true"] { @apply border-red-600; }
   select.input { @apply pr-10; }
   textarea.input { @apply min-h-[96px] leading-relaxed; }
@@ -146,7 +147,7 @@ dialog::backdrop { background: rgba(19, 28, 46, 0.55); }
     @apply bg-brand border-brand text-brand-on;
   }
   .chip:has(input:disabled) { @apply cursor-not-allowed bg-neutral-100 text-neutral-500 border-neutral-200 hover:border-neutral-200; }
-  .chip:has(input:focus-visible) { outline: 3px solid #0B0C0C; outline-offset: 2px; box-shadow: 0 0 0 6px var(--focus); }
+  .chip:has(input:focus-visible) { outline: 2px solid rgb(var(--c-brand)); outline-offset: 2px; }
 
   /* 大選項卡（報帳類型、日期） */
   .option-card {
@@ -155,7 +156,7 @@ dialog::backdrop { background: rgba(19, 28, 46, 0.55); }
   }
   .option-card:has(input:checked) { @apply border-brand bg-brand-soft; }
   .option-card:has(input:disabled) { @apply cursor-not-allowed bg-neutral-50 hover:border-line; }
-  .option-card:has(input:focus-visible) { outline: 3px solid #0B0C0C; outline-offset: 2px; box-shadow: 0 0 0 6px var(--focus); }
+  .option-card:has(input:focus-visible) { outline: 2px solid rgb(var(--c-brand)); outline-offset: 2px; }
 
   .tag { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[15px] font-semibold whitespace-nowrap; }
   .tag-submitted { @apply tag bg-amber-100 text-amber-900; }
