@@ -1,1332 +1,1347 @@
-'use strict';
-/*
- * 國立政治大學學生會｜財務部線上報帳與核銷系統（前端）
- *
- * 這個檔案是公開的：裡面只有 Supabase 的專案網址和「可公開的 publishable key」，
- * 沒有任何密碼或私鑰。資料能不能讀寫，全部由資料庫的權限規則（RLS）和後端函式決定。
+/* 政大學生會財務部 線上報帳：前端（共用工具＋成員端）
+ * 資料都在 Supabase：資料表有 RLS，所有寫入都走資料庫函式（RPC）再檢查一次。
+ * 這裡的檢查只是讓使用者早點看到錯誤，不是安全防線。
+ * 後台（財務部／會計單位／管理員）在 assets/admin.js。
  */
+'use strict';
 
 const SUPABASE_URL = 'https://elcphnjrswnclggxjlbd.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_kULscWLJwcFp4rNsN-0YVg_bp7OLCRK';
 const API_URL = `${SUPABASE_URL}/functions/v1/rb-api`;
+const AUTH_KEY = 'nccusa-reimbursement-auth';
+const PUBLIC_FLAG = 'rb-public-computer';
+const FINANCE_MAIL = 'nccusafd@gmail.com';
+const IDLE_LIMIT_MS = 30 * 60 * 1000;
 
-const WEEKDAY_NAMES = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
 const DEPARTMENTS = ['會長', '副會長', '研學會', '秘書部', '財務部', '公關部', '權益部', '活動部', '學術部', '社團部', '國際事務部', '會計單位', '選委會', '學生議會', '評委會'];
-const EMAIL_STATUS = {
-  pending_approval: { text: '待核准', cls: 'bg-amber-100 text-amber-900' },
-  approved: { text: '排隊中', cls: 'bg-amber-100 text-amber-900' },
-  sending: { text: '寄送中', cls: 'bg-sky-100 text-sky-900' },
-  sent: { text: '✓ 已寄出', cls: 'bg-emerald-100 text-emerald-900' },
-  failed: { text: '✗ 寄送失敗', cls: 'bg-red-100 text-red-900' },
-  blocked: { text: '已擋下', cls: 'bg-red-100 text-red-900' },
-  cancelled: { text: '已取消', cls: 'bg-slate-200 text-slate-600' },
+const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+const KINDS = [
+  { key: 'reimburse', label: '事後報帳', desc: '自己先付了，帶發票或收據來領錢' },
+  { key: 'advance', label: '預先支用', desc: '活動前先領錢，用完再補單據' },
+  { key: 'transfer', label: '匯款申請', desc: '請財務部直接匯款給廠商' },
+  { key: 'income', label: '報收入', desc: '收到的錢交回學生會' },
+];
+const KIND_NAME = { reimburse: '事後報帳', advance: '預先支用', transfer: '匯款申請', income: '報收入' };
+const STATUS = {
+  submitted: { label: '待審核', hint: '會計單位會在報帳日前審核' },
+  approved: { label: '待撥款', hint: '審核通過，報帳當天到會辦完成' },
+  returned: { label: '退件待修改', hint: '請依退件原因修改後重新送出' },
+  done: { label: '已完成', hint: '' },
+  cancelled: { label: '已取消', hint: '' },
+  void: { label: '已作廢', hint: '' },
 };
-const EMAIL_TYPE = {
-  record_submitted: '送出報帳確認信',
-  record_cancelled: '取消報帳通知',
-  password_reset: '忘記密碼安全驗證碼',
-  summary: '財務部報帳總表彙整',
-  test: '系統測試信',
+const ROLE_LABEL = { member: '一般成員', accountant: '會計單位', finance: '財務部', admin: '管理員' };
+const ROLE_PERMS = {
+  finance: ['view', 'pay', 'onsite', 'export', 'mail'],
+  accountant: ['view', 'review', 'onsite', 'export', 'mail', 'budget'],
 };
+const SINGLE_SEAT = ['會長', '部長', '次長', '主委', '副主委', '議長', '副議長', '主席', '副主席'];
+
+/* ---------------- 小工具 ---------------- */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
+const money = (n) => { const v = Number(n || 0); return `${v < 0 ? '−' : ''}NT$${Math.abs(v).toLocaleString('zh-TW', { maximumFractionDigits: 1 })}`; };
+const clean = (v) => String(v ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+const normCode = (v) => String(v ?? '').normalize('NFKC').replace(/\s/g, '').toUpperCase();
+const isEmail = (v) => /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test(v) && v.length <= 120;
+const hhmm = (t) => String(t || '').slice(0, 5);
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function taipeiToday() {
+  return new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Taipei' }).slice(0, 10);
+}
+const parseDay = (s) => new Date(`${s}T00:00:00Z`);
+const dayStr = (d) => d.toISOString().slice(0, 10);
+function addDays(s, n) {
+  const d = parseDay(s);
+  d.setUTCDate(d.getUTCDate() + n);
+  return dayStr(d);
+}
+const dow = (s) => parseDay(s).getUTCDay();
+const cutoffOf = (s) => addDays(s, -dow(s)); // 報帳日前一個週日（資料庫 rb_cutoff_date 同一套）
+function fmtDay(s, withYear = false) {
+  if (!s) return '';
+  const d = parseDay(s);
+  return `${withYear ? d.getUTCFullYear() + '/' : ''}${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEK[d.getUTCDay()]}）`;
+}
+function fmtTime(ts) {
+  if (!ts) return '';
+  return new Date(ts).toLocaleString('zh-TW', {
+    timeZone: 'Asia/Taipei', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  });
+}
+function toMin(t) {
+  const [h, m] = hhmm(t).split(':').map(Number);
+  return h * 60 + m;
+}
+const fromMin = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function parseAmount(v) {
+  const s = String(v ?? '').normalize('NFKC').replace(/[\s,]/g, '');
+  if (!/^\d{1,8}$/.test(s)) return 0;
+  const n = Number(s);
+  return n >= 1 && n <= 10000000 ? n : 0;
+}
+function kindLabel(r) {
+  if (r.kind === 'income') return `報收入（${r.income_channel === 'transfer' ? '匯款' : '現金'}）`;
+  return KIND_NAME[r.kind] || r.kind;
+}
+function titleOf(p) {
+  if (!p) return '';
+  return p.department === p.position ? p.position : `${p.department}${p.position}`;
+}
+function totalsText(list, amountOf = (x) => x.amount) {
+  let out = 0, inc = 0;
+  for (const x of list) {
+    const n = Number(amountOf(x)) || 0;
+    if (x.kind === 'income') inc += n; else out += n;
+  }
+  if (out && inc) return `支出 ${money(out)}・收入 ${money(inc)}`;
+  if (inc) return `收入 ${money(inc)}`;
+  return `合計 ${money(out)}`;
+}
+const loadingHtml = '<p class="py-10 text-center text-ink-2" role="status">載入中…</p>';
+const emptyHtml = (msg) => `<div class="card card-pad text-center text-ink-2">${msg}</div>`;
+
+function validPositions(dept) {
+  if (dept === '會長') return ['會長'];
+  if (dept === '副會長') return ['副會長'];
+  if (dept === '學生議會') return ['議長', '副議長', '議員'];
+  if (dept === '評委會') return ['主席', '副主席', '委員'];
+  if (dept === '選委會') return ['主委', '副主委', '委員'];
+  if (DEPARTMENTS.includes(dept)) return ['部長', '次長', '部員'];
+  return [];
+}
+function positionLimit(dept, pos) {
+  if (dept === '副會長' && pos === '副會長') return 2;
+  return SINGLE_SEAT.includes(pos) ? 1 : null;
+}
+
+/* ---------------- 錯誤訊息、提示、對話框 ---------------- */
+
+function errText(e) {
+  const m = (e && (e.message || e.error_description || e.msg)) || String(e || '');
+  if (/jwt|token/i.test(m) && /expired|invalid/i.test(m)) return '登入已失效，請重新登入';
+  if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return '連不上伺服器，請檢查網路後再試';
+  if (/permission denied|row-level security/i.test(m)) return '沒有權限做這個操作';
+  if (/duplicate key/i.test(m)) return '資料重複，請檢查後再試';
+  return m || '系統發生錯誤，請稍後再試';
+}
+
+function toast(msg, type = 'ok') {
+  const box = document.createElement('div');
+  const cls = type === 'error' ? 'notice-error' : type === 'warn' ? 'notice-warn' : 'notice-ok';
+  box.className = `${cls} shadow-lg fade-in flex items-start justify-between gap-3`;
+  if (type === 'error') box.setAttribute('role', 'alert');
+  box.innerHTML = `<p class="flex-1 pt-1.5">${esc(msg)}</p><button type="button" class="icon-btn -my-1 -mr-2" aria-label="關閉通知">✕</button>`;
+  box.querySelector('button').addEventListener('click', () => box.remove());
+  $('#toast-region').appendChild(box);
+  setTimeout(() => box.remove(), type === 'error' ? 10000 : 6000);
+}
+
+function addDescribedBy(el, id) {
+  const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+  if (!ids.includes(id)) ids.push(id);
+  el.setAttribute('aria-describedby', ids.join(' '));
+}
+function setFieldError(el, msg) {
+  if (!el) return;
+  const id = `${el.id || 'field'}-err`;
+  let p = document.getElementById(id);
+  if (!p) {
+    p = document.createElement('p');
+    p.id = id;
+    p.className = 'field-err mt-1.5 text-base font-semibold text-red-800';
+    const host = el.tagName === 'FIELDSET' ? el : (el.closest('[data-wrap]') || el.parentElement);
+    host.appendChild(p);
+  }
+  p.textContent = msg;
+  if (el.matches('input, select, textarea')) {
+    el.setAttribute('aria-invalid', 'true');
+    addDescribedBy(el, id);
+  }
+}
+function clearErrors(root = document) {
+  $$('.field-err, .form-alert', root).forEach((p) => p.remove());
+  $$('[aria-invalid="true"]', root).forEach((el) => {
+    el.removeAttribute('aria-invalid');
+    const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter((x) => x && !x.endsWith('-err'));
+    if (ids.length) el.setAttribute('aria-describedby', ids.join(' ')); else el.removeAttribute('aria-describedby');
+  });
+}
+function formAlert(container, msg) {
+  $$('.form-alert', container).forEach((x) => x.remove());
+  const d = document.createElement('div');
+  d.className = 'notice-error form-alert';
+  d.setAttribute('role', 'alert');
+  d.textContent = msg;
+  container.prepend(d);
+}
+function showErrors(errs) {
+  errs.forEach(([el, msg]) => setFieldError(el, msg));
+  if (!errs.length) return true;
+  const [el, , focusEl] = errs[0];
+  (focusEl || el)?.focus?.({ preventScroll: true });
+  el?.scrollIntoView?.({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  return false;
+}
+
+async function withBusy(btn, fn) {
+  if (!btn) return fn();
+  if (btn.dataset.busy) return false;
+  btn.dataset.busy = '1';
+  const html = btn.innerHTML;
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  btn.textContent = '處理中…';
+  try {
+    return await fn();
+  } finally {
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+    btn.innerHTML = html;
+    delete btn.dataset.busy;
+  }
+}
+
+// 置中對話框：onSubmit 回傳 false 代表留在對話框（例如欄位有錯）
+function modal({ title, body, submitLabel = '確定', submitKind = 'primary', cancelLabel = '取消', onSubmit, onOpen }) {
+  return new Promise((resolve) => {
+    const dlg = $('#dlg-modal');
+    const form = $('#modal-form');
+    if (dlg.open) dlg.close();
+    let result = false;
+    $('#modal-title').textContent = title;
+    $('#modal-body').innerHTML = body;
+    $('#modal-foot').innerHTML =
+      (cancelLabel ? `<button type="button" class="btn-secondary" data-action="close-dialog">${esc(cancelLabel)}</button>` : '') +
+      (submitLabel ? `<button type="submit" class="btn-${submitKind}">${esc(submitLabel)}</button>` : '');
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      clearErrors(form);
+      try {
+        const r = await withBusy(form.querySelector('button[type=submit]'), () => (onSubmit ? onSubmit(form) : true));
+        if (r === false) return;
+        result = r === undefined ? true : r;
+        dlg.close();
+      } catch (err) {
+        formAlert($('#modal-body'), errText(err));
+      }
+    };
+    dlg.onclose = () => {
+      form.onsubmit = null;
+      dlg.onclose = null;
+      resolve(result);
+    };
+    dlg.showModal();
+    onOpen?.(form);
+    const first = $('#modal-body').querySelector('input:not([type=hidden]):not([disabled]):not([readonly]), select, textarea');
+    (first || form.querySelector('button[type=submit]') || form.querySelector('button'))?.focus();
+  });
+}
+
+function openSheet({ kicker = '', title, body, foot = '' }) {
+  $('#sheet-kicker').textContent = kicker;
+  $('#sheet-title').textContent = title;
+  $('#sheet-body').innerHTML = body;
+  $('#sheet-foot').innerHTML = foot;
+  $('#sheet-foot').hidden = !foot;
+  const d = $('#dlg-sheet');
+  if (!d.open) d.showModal();
+  $('#sheet-body').scrollTop = 0;
+}
+
+function tabsHtml(prefix, tabs, current, panelId) {
+  return tabs.map((t) => `<button type="button" role="tab" class="tab" id="${prefix}-${t.key}" data-tab="${t.key}"
+    aria-selected="${t.key === current}" aria-controls="${panelId}" tabindex="${t.key === current ? 0 : -1}">${esc(t.label)}${
+    t.count != null ? ` <span class="count">${t.count}</span>` : ''}</button>`).join('');
+}
+function bindTabs(el, onSelect) {
+  const pick = (btn) => {
+    const id = btn.id;
+    onSelect(btn.dataset.tab);
+    document.getElementById(id)?.focus();
+  };
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[role=tab]');
+    if (b) pick(b);
+  });
+  el.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const tabs = $$('[role=tab]', el);
+    let i = tabs.indexOf(document.activeElement);
+    if (i < 0) return;
+    e.preventDefault();
+    if (e.key === 'Home') i = 0;
+    else if (e.key === 'End') i = tabs.length - 1;
+    else i = (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    pick(tabs[i]);
+  });
+}
+
+/* ---------------- Supabase ---------------- */
+
+// 「公用電腦」登入時，登入狀態只存在這個分頁（關掉瀏覽器就登出）
+const authStorage = {
+  getItem(k) {
+    try { return sessionStorage.getItem(k) ?? localStorage.getItem(k); } catch (_) { return null; }
+  },
+  setItem(k, v) {
+    try {
+      if (sessionStorage.getItem(PUBLIC_FLAG) === '1') {
+        sessionStorage.setItem(k, v);
+        localStorage.removeItem(k);
+      } else {
+        localStorage.setItem(k, v);
+      }
+    } catch (_) { /* 瀏覽器不給存就算了 */ }
+  },
+  removeItem(k) {
+    try { sessionStorage.removeItem(k); localStorage.removeItem(k); } catch (_) { /* ignore */ }
+  },
+};
+function setPublic(flag) {
+  try { if (flag) sessionStorage.setItem(PUBLIC_FLAG, '1'); else sessionStorage.removeItem(PUBLIC_FLAG); } catch (_) { /* ignore */ }
+}
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
-  auth: { persistSession: true, autoRefreshToken: true, storageKey: 'nccusa-reimbursement-auth' },
+  auth: { persistSession: true, autoRefreshToken: true, storageKey: AUTH_KEY, storage: authStorage },
 });
 
-const state = {
-  portal: 'user',
-  settings: null,
-  profile: null,
-  myRecords: [],
-  taken: [],
-  admin: { records: [], users: [], emails: [], emailsLeft: null, loaded: false },
-  pending: { cancelId: null, deleteRecordId: null, deleteUserId: null, setPasswordUserId: null, resetEmail: '' },
-};
-
-// ==================== 小工具 ====================
-function $(id) { return document.getElementById(id); }
-
-function esc(v) {
-  return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
-// 全形轉半形、去頭尾空白、連續空白縮成一個（和資料庫的 rb_clean_text 一樣）
-function cleanText(v) {
-  return String(v ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
-}
-
-function hasBadChars(s) {
-  return /[<>\u0000-\u001f\u007f]/.test(s);
-}
-
-function hhmm(t) { return String(t || '').slice(0, 5); }
-
-function money(n) { return Number(n || 0).toLocaleString('en-US'); }
-
-function formatDateYMD(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function weekdayOf(ymd) {
-  return WEEKDAY_NAMES[new Date(ymd + 'T00:00:00').getDay()] || '';
-}
-
-function formatTs(ts) {
-  if (!ts) return '';
-  return new Date(ts).toLocaleString('sv-SE', { timeZone: 'Asia/Taipei' }).slice(0, 16);
-}
-
-function friendlyError(err) {
-  const msg = (err && (err.message || err.error_description || err.error)) || String(err || '');
-  if (/Invalid login credentials/i.test(msg)) return '信箱或密碼不正確';
-  if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) return '無法連線到伺服器，請檢查網路後再試';
-  if (/JWT|session|token/i.test(msg) && /expired|invalid|missing/i.test(msg)) return '登入已失效，請重新登入';
-  if (/rate limit|too many/i.test(msg)) return '嘗試次數太多，請稍後再試';
-  if (/violates check constraint/i.test(msg)) return '資料格式不正確，請檢查欄位內容';
-  if (/permission denied|row-level security/i.test(msg)) return '沒有權限執行這個操作';
-  if (/should be different from the old password/i.test(msg)) return '新密碼不能和舊密碼相同';
-  if (/Password should be at least/i.test(msg)) return '密碼至少需要 8 個字元';
-  return msg || '發生錯誤，請稍後再試';
-}
-
-async function callApi(action, payload = {}) {
-  const { data } = await sb.auth.getSession();
-  const token = data?.session?.access_token;
-  const res = await fetch(API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: SUPABASE_KEY,
-      Authorization: `Bearer ${token || SUPABASE_KEY}`,
-    },
-    body: JSON.stringify({ action, ...payload }),
-  });
+async function api(action, payload = {}, withAuth = true) {
+  let token = '';
+  if (withAuth) {
+    const { data } = await sb.auth.getSession();
+    token = data?.session?.access_token || '';
+  }
+  let res;
+  try {
+    res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: `Bearer ${token || SUPABASE_KEY}` },
+      body: JSON.stringify({ action, ...payload }),
+    });
+  } catch (_) {
+    throw new Error('連不上伺服器，請檢查網路後再試');
+  }
   let body = {};
   try { body = await res.json(); } catch (_) { /* ignore */ }
   if (!res.ok) throw new Error(body.error || `系統錯誤（${res.status}）`);
   return body;
 }
+async function rpc(name, args) {
+  const { data, error } = await sb.rpc(name, args);
+  if (error) throw new Error(errText(error));
+  return data;
+}
+async function q(builder) {
+  const { data, error } = await builder;
+  if (error) throw new Error(errText(error));
+  return data;
+}
+const kickMail = () => api('kick').catch(() => {});
 
-async function fetchAll(makeQuery) {
+/* ---------------- 狀態 ---------------- */
+
+const S = {
+  session: null,
+  profile: null,
+  settings: null,
+  paused: new Map(),
+  taken: null,
+  budget: null,
+  budgetAt: 0,
+  mine: null,
+  homeTab: 'active',
+  lastBatch: null,
+  dirty: false,
+  lastActive: Date.now(),
+};
+
+function perm(p) {
+  const pr = S.profile;
+  if (!pr || pr.status !== 'active') return false;
+  if (pr.role === 'admin') return true;
+  return (ROLE_PERMS[pr.role] || []).includes(p);
+}
+const isStaff = () => perm('view');
+const isAdmin = () => S.profile?.status === 'active' && S.profile?.role === 'admin';
+
+function setOnline(ok) {
+  const el = $('#sys-status');
+  el.innerHTML = ok
+    ? '<span aria-hidden="true" class="w-2.5 h-2.5 rounded-full bg-green-600"></span>系統正常運作中'
+    : '<span aria-hidden="true" class="w-2.5 h-2.5 rounded-full bg-red-600"></span>連線異常，請稍後重新整理';
+}
+
+async function loadPublic() {
+  try {
+    const [settings, paused] = await Promise.all([
+      q(sb.from('rb_settings').select('*').eq('id', 1).single()),
+      q(sb.from('rb_paused_dates').select('day, reason').order('day')),
+    ]);
+    S.settings = settings;
+    S.paused = new Map((paused || []).map((p) => [p.day, p.reason]));
+    $('#header-semester').textContent = settings?.semester_name ? `・${settings.semester_name}` : '';
+    setOnline(true);
+  } catch (e) {
+    setOnline(false);
+    toast(`讀不到報帳設定：${errText(e)}`, 'error');
+  }
+}
+async function loadProfile() {
+  if (!S.session) { S.profile = null; return; }
+  const { data, error } = await sb.from('rb_profiles').select('*').eq('id', S.session.user.id).maybeSingle();
+  if (error) throw new Error(errText(error));
+  S.profile = data || null;
+}
+async function loadMine(force = false) {
+  if (S.mine && !force) return;
+  S.mine = await q(sb.from('rb_records').select('*').eq('submitter_id', S.profile.id)
+    .order('reimbursement_date', { ascending: false }).order('arrival_time', { ascending: true }).limit(500));
+}
+async function ensureBudget(force = false) {
+  if (!force && S.budget && Date.now() - S.budgetAt < 120000) return;
+  try {
+    S.budget = (await rpc('rb_budget_overview')) || [];
+    S.budgetAt = Date.now();
+  } catch (_) {
+    S.budget = S.budget || [];
+  }
+}
+const budgetById = (id) => (id ? (S.budget || []).find((b) => String(b.id) === String(id)) : null);
+function budgetDepts() {
   const out = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await makeQuery().range(from, from + 999);
-    if (error) throw error;
-    out.push(...data);
-    if (data.length < 1000) break;
+  for (const b of S.budget || []) if (!out.includes(b.department)) out.push(b.department);
+  return out;
+}
+const defaultBDept = (dept) => (budgetDepts().includes(dept) ? dept : budgetDepts()[0] || '');
+
+// 列出接下來可以選的報帳日（含暫停、已截止的日子，標成不能選）
+function slotDays({ special = false, limit = 10 } = {}) {
+  const s = S.settings;
+  if (!s) return [];
+  const today = taipeiToday();
+  const out = [];
+  let d = today > s.start_date ? today : s.start_date;
+  for (let i = 0; d <= s.end_date && out.length < limit && i < 400; i += 1, d = addDays(d, 1)) {
+    const w = dow(d);
+    let type = null;
+    if (w === s.regular_day) type = 'regular';
+    else if (special && w === s.special_day) type = 'special';
+    if (!type) continue;
+    const paused = S.paused.get(d) || '';
+    const closed = today > cutoffOf(d);
+    out.push({
+      d, type, paused, closed, ok: !paused && !closed,
+      win: type === 'regular' ? [s.regular_start, s.regular_end] : [s.special_start, s.special_end],
+    });
   }
   return out;
 }
 
-async function withBusy(btn, fn) {
-  if (btn && btn.disabled) return;
-  if (btn) btn.disabled = true;
+// 依類型組出「當天要帶」清單（和資料庫 rb_carry_text 同一套規則）
+function carryList(items) {
+  const c = S.settings?.carry_list || {};
+  const lines = [...(c.common || [])];
+  for (const k of ['advance', 'reimburse', 'transfer', 'income']) {
+    if (items.some((x) => x.kind === k)) lines.push(...(c[k] || []));
+  }
+  if (items.some((x) => /餐/.test(x.name || x.account_name || ''))) lines.push(...(c.meal || []));
+  return [...new Set(lines)];
+}
+const carryHtml = (lines) => lines.map((x) => `<li class="flex gap-2"><span aria-hidden="true">□</span><span>${esc(x)}</span></li>`).join('');
+
+/* ---------------- 畫面切換 ---------------- */
+
+const VIEWS = ['loading', 'auth', 'home', 'form', 'success', 'admin-records', 'admin-day', 'admin-users', 'admin-budget', 'admin-settings', 'admin-mail', 'admin-log'];
+
+function renderHeader(view) {
+  const box = $('#header-actions');
+  if (!S.session || !S.profile) { box.innerHTML = ''; return; }
+  let html = '';
+  if (isStaff()) {
+    html += view.startsWith('admin')
+      ? '<a class="btn-ghost btn-sm" href="#/">我的報帳</a>'
+      : '<a class="btn-ghost btn-sm" href="#/admin">財務後台</a>';
+  }
+  html += `<span class="hidden md:inline text-base text-ink-2 px-1">${esc(S.profile.full_name)}</span>`;
+  html += '<button type="button" class="btn-secondary btn-sm" data-action="logout">登出</button>';
+  box.innerHTML = html;
+}
+
+function showView(name, title) {
+  for (const v of VIEWS) {
+    const el = document.getElementById(`view-${v}`);
+    if (el) el.hidden = v !== name;
+  }
+  const admin = name.startsWith('admin-');
+  $('#admin-rail').classList.toggle('lg:block', admin);
+  $('#admin-mobile-nav').hidden = !admin;
+  renderHeader(name);
+  document.title = `${title ? `${title}｜` : ''}政大學生會 財務部線上報帳`;
+}
+
+function go(hash) {
+  if (location.hash === hash || (!location.hash && hash === '#/')) route();
+  else location.hash = hash;
+}
+
+let firstRoute = true;
+async function route() {
+  let h = (location.hash || '#/').slice(1) || '/';
+  if (!h.startsWith('/')) h = `/${h}`; // 舊版網址 #admin 也能用
+  for (const d of $$('dialog')) if (d.open) d.close();
   try {
-    return await fn();
+    if (!S.session) return renderAuth('login');
+    if (!S.profile) await loadProfile();
+    if (!S.profile) return renderAuth('missing');
+    if (S.profile.status !== 'active') return renderAuth('waiting');
+    if (h === '/') return await renderHome();
+    if (h === '/new') return await renderForm(null);
+    if (h.startsWith('/edit/')) return await renderForm(decodeURIComponent(h.slice(6)));
+    if (h === '/done') return renderSuccess();
+    if (h.startsWith('/admin')) {
+      if (!isStaff()) { location.replace('#/'); return undefined; }
+      return await window.RBAdmin.render(h.slice(6) || '/records');
+    }
+    location.replace('#/');
+  } catch (e) {
+    setOnline(!/連不上/.test(errText(e)));
+    toast(errText(e), 'error');
   } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-function showToast(message, type = 'info') {
-  const container = $('toast-container');
-  if (!container) return;
-  const colors = {
-    success: 'bg-navy-900 text-white border-emerald-500/60',
-    error: 'bg-red-950 text-red-100 border-red-500/60',
-    warning: 'bg-amber-950 text-amber-100 border-amber-500/60',
-    info: 'bg-navy-800 text-slate-100 border-slate-500/60',
-  };
-  const toast = document.createElement('div');
-  toast.className = `pointer-events-auto rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium shadow-lg fade-in ${colors[type] || colors.info}`;
-  toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
-  toast.textContent = message;
-  container.appendChild(toast);
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transition = 'opacity 0.25s ease';
-    setTimeout(() => toast.remove(), 260);
-  }, type === 'error' ? 6000 : 3600);
-}
-
-function openModal(id) {
-  const m = $(id);
-  m.classList.remove('hidden');
-  m.classList.add('flex');
-  const first = m.querySelector('input:not([type=hidden]), textarea, button');
-  if (first) setTimeout(() => first.focus(), 30);
-}
-
-function closeModal(id) {
-  const m = $(id);
-  m.classList.add('hidden');
-  m.classList.remove('flex');
-}
-
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
-  document.querySelectorAll('[role="dialog"].flex').forEach((m) => closeModal(m.id));
-});
-
-function openConfirm({ title, html, okText = '確認', danger = false, onOk }) {
-  $('confirm-title').textContent = title;
-  $('confirm-body').innerHTML = html;
-  const ok = $('confirm-ok-btn');
-  ok.textContent = okText;
-  ok.className = `px-5 py-2 rounded-xl text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60 ${danger ? 'bg-red-900 hover:bg-red-800' : 'bg-navy-900 hover:bg-navy-800'}`;
-  ok.onclick = () => withBusy(ok, async () => {
-    try {
-      await onOk();
-      closeModal('confirm-modal');
-    } catch (err) {
-      showToast(friendlyError(err), 'error');
+    if (!firstRoute) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      $('#main').focus({ preventScroll: true });
     }
-  });
-  openModal('confirm-modal');
-}
-
-function setConnection(ok, text) {
-  $('cloud-sync-dot').className = `w-2 h-2 rounded-full ${ok ? 'bg-emerald-400' : 'bg-red-400'}`;
-  $('cloud-sync-text').textContent = text;
-}
-
-function fillDepartmentSelect(select, { placeholder, allLabel } = {}) {
-  select.innerHTML = '';
-  if (placeholder) select.add(new Option(placeholder, ''));
-  if (allLabel) select.add(new Option(allLabel, 'ALL'));
-  DEPARTMENTS.forEach((d) => select.add(new Option(d, d)));
-}
-
-// ==================== 設定與時鐘 ====================
-async function loadSettings() {
-  const { data, error } = await sb.from('rb_settings').select('*').eq('id', 1).single();
-  if (error) throw error;
-  ['regular_start', 'regular_end', 'special_start', 'special_end'].forEach((k) => { data[k] = hhmm(data[k]); });
-  state.settings = data;
-  return data;
-}
-
-function updateClockUI() {
-  const now = new Date();
-  $('sim-clock-display').textContent =
-    `${formatDateYMD(now)} (${WEEKDAY_NAMES[now.getDay()]}) ${now.toTimeString().slice(0, 8)}`;
-}
-
-function renderSettingsText() {
-  const s = state.settings;
-  if (!s) return;
-  $('header-semester-badge').textContent = s.semester_name;
-  $('header-semester-badge').classList.add('sm:inline-block');
-  $('auth-semester-title').textContent = `${s.semester_name} 報帳時段公告`;
-  $('auth-schedule-desc').innerHTML =
-    `學期截止日：<strong class="text-navy-900">${esc(s.end_date.replace(/-/g, '/'))}</strong>｜報帳時段：<strong class="text-navy-900">每${esc(WEEKDAY_NAMES[Number(s.regular_day)])} ${esc(s.regular_start)} - ${esc(s.regular_end)}</strong>`;
-}
-
-// ==================== 登入狀態 ====================
-async function loadProfile() {
-  const { data: { user } } = await sb.auth.getUser();
-  if (!user) {
-    state.profile = null;
-    return null;
+    firstRoute = false;
   }
-  const { data, error } = await sb.from('rb_profiles').select('*').eq('id', user.id).maybeSingle();
-  if (error) throw error;
-  state.profile = data || null;
-  return state.profile;
+  return undefined;
 }
 
-function updateHeaderUserPill() {
-  const pill = $('current-user-pill');
-  const logoutBtn = $('logout-btn');
-  const p = state.profile;
-  if (p) {
-    pill.textContent = state.portal === 'admin' && p.is_admin
-      ? `財務部管理員｜${p.full_name}`
-      : `${p.department}｜${p.position} ${p.full_name}`;
-    pill.classList.remove('hidden');
-    logoutBtn.classList.remove('hidden');
-  } else {
-    pill.classList.add('hidden');
-    logoutBtn.classList.add('hidden');
+/* ---------------- 登入／註冊 ---------------- */
+
+function renderAuthSchedule() {
+  const s = S.settings;
+  const box = $('#auth-schedule');
+  if (!s) {
+    box.innerHTML = '<p class="text-ink-2">暫時讀不到報帳時間，請稍後重新整理。</p>';
+    return;
   }
+  const today = taipeiToday();
+  const next = slotDays({ limit: 12 }).find((o) => o.ok);
+  const paused = [...S.paused].filter(([d]) => d >= today && d <= s.end_date).slice(0, 5);
+  box.innerHTML = `
+    <h2 class="text-lg font-bold">${esc(s.semester_name)} 報帳時間</h2>
+    <dl class="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2">
+      <dt class="text-ink-2">一般報帳</dt><dd>每週${WEEK[s.regular_day]} ${hhmm(s.regular_start)}–${hhmm(s.regular_end)}</dd>
+      <dt class="text-ink-2">例會授權</dt><dd>每週${WEEK[s.special_day]} ${hhmm(s.special_start)}–${hhmm(s.special_end)}<span class="text-ink-2">（經財務部授權）</span></dd>
+      <dt class="text-ink-2">登記截止</dt><dd>報帳日前一個週日 23:59</dd>
+      <dt class="text-ink-2">學期期間</dt><dd>${fmtDay(s.start_date, true)}–${fmtDay(s.end_date, true)}</dd>
+      ${next ? `<dt class="text-ink-2">下一個報帳日</dt><dd><strong>${fmtDay(next.d)}</strong>・${fmtDay(cutoffOf(next.d))} 23:59 前登記</dd>` : ''}
+    </dl>
+    ${paused.length ? `<div class="notice-warn"><strong>暫停報帳：</strong>${paused.map(([d, r]) => `${fmtDay(d)}${esc(r)}`).join('、')}</div>` : ''}`;
 }
 
-async function switchPortalMode(mode) {
-  state.portal = mode === 'admin' ? 'admin' : 'user';
-  const isAdmin = state.portal === 'admin';
-  try {
-    history.replaceState(null, '', isAdmin ? '#admin' : location.pathname + location.search);
-  } catch (_) { /* ignore */ }
-
-  $('user-portal-container').classList.toggle('hidden', isAdmin);
-  $('admin-portal-container').classList.toggle('hidden', !isAdmin);
-  const on = 'px-3 py-1 rounded-lg text-xs font-bold bg-slate-200 text-navy-950 shadow-sm transition cursor-pointer';
-  const off = 'px-3 py-1 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition cursor-pointer';
-  $('portal-switch-admin').className = isAdmin ? on : off;
-  $('portal-switch-user').className = isAdmin ? off : on;
-  $('header-logo-badge').textContent = isAdmin ? '管' : '財';
-  $('header-main-title').textContent = isAdmin ? '國立政治大學學生會｜財務部管理後台' : '國立政治大學學生會｜財務部報帳系統';
-  $('header-sub-title').textContent = isAdmin
-    ? 'NCCUSA Department of Finance ・ 內部核銷審查與系統管理後台'
-    : 'NCCUSA Department of Finance ・ 線上報帳預約與核銷管理平台';
-
-  if (isAdmin) {
-    if (state.profile && state.profile.is_admin) {
-      $('admin-auth-section').classList.add('hidden');
-      $('admin-dashboard').classList.remove('hidden');
-      loadSettingsToForm();
-      await loadAdminData();
+function renderAuth(mode = 'login') {
+  showView('auth', mode === 'register' ? '建立帳號' : mode === 'login' ? '登入' : '帳號狀態');
+  renderAuthSchedule();
+  $('#auth-login').hidden = mode !== 'login';
+  $('#auth-register').hidden = mode !== 'register';
+  $('#auth-waiting').hidden = !['waiting', 'missing'].includes(mode);
+  if (mode === 'register') {
+    const sel = $('#reg-department');
+    if (!sel.options.length) {
+      sel.innerHTML = `<option value="">請選擇</option>${DEPARTMENTS.map((d) => `<option>${esc(d)}</option>`).join('')}`;
+    }
+    $('#privacy-text').textContent = S.settings?.privacy_notice || '個人資料只用在學生會報帳業務。';
+  }
+  if (mode === 'waiting') {
+    const p = S.profile;
+    if (p.status === 'pending') {
+      $('#waiting-title').textContent = '帳號審核中';
+      $('#waiting-text').textContent = `${p.full_name}（${titleOf(p)}），你的帳號正在等財務部核准。核准後會寄信到 ${p.email}，到時候按「重新檢查」就能開始登記報帳。`;
     } else {
-      $('admin-dashboard').classList.add('hidden');
-      $('admin-auth-section').classList.remove('hidden');
-      const notice = $('admin-auth-notice');
-      if (state.profile) {
-        notice.textContent = `目前登入的帳號（${state.profile.full_name}）沒有財務部管理權限；請改用管理員帳號登入。`;
-        notice.classList.remove('hidden');
-      } else {
-        notice.classList.add('hidden');
-      }
+      $('#waiting-title').textContent = '帳號已停用';
+      $('#waiting-text').textContent = `這個帳號已停用${p.disabled_reason ? `（${p.disabled_reason}）` : ''}。如果是誤會，請寄信到 ${FINANCE_MAIL}。`;
     }
-  } else if (state.profile) {
-    $('auth-section').classList.add('hidden');
-    $('member-dashboard').classList.remove('hidden');
-    await refreshMemberDashboard();
-  } else {
-    $('member-dashboard').classList.add('hidden');
-    $('auth-section').classList.remove('hidden');
   }
-  updateHeaderUserPill();
-}
-
-async function handleGlobalLogout() {
-  await sb.auth.signOut({ scope: 'local' });
-  state.profile = null;
-  state.myRecords = [];
-  state.admin = { records: [], users: [], emails: [], emailsLeft: null, loaded: false };
-  $('login-password').value = '';
-  $('admin-pass-input').value = '';
-  await switchPortalMode(state.portal);
-  showToast('已登出系統', 'info');
-}
-
-async function refreshAll(showMessage = false) {
-  try {
-    await loadSettings();
-    renderSettingsText();
-    if (state.profile) await loadProfile();
-    if (state.portal === 'admin' && state.profile?.is_admin) {
-      await loadAdminData();
-    } else if (state.portal === 'user' && state.profile) {
-      await refreshMemberDashboard();
-    }
-    setConnection(true, '雲端資料庫已連線');
-    if (showMessage) showToast('已載入最新資料', 'success');
-  } catch (err) {
-    setConnection(false, '連線失敗，點擊重試');
-    if (showMessage) showToast(friendlyError(err), 'error');
+  if (mode === 'missing') {
+    $('#waiting-title').textContent = '找不到報帳資料';
+    $('#waiting-text').textContent = `這個登入帳號沒有報帳系統的資料。請先登出，第一次使用請按「建立帳號」；有問題請寄信到 ${FINANCE_MAIL}。`;
   }
 }
 
-// ==================== 前台：登入、註冊、密碼 ====================
-function switchAuthTab(tab) {
-  const on = 'flex-1 py-3.5 text-sm font-bold text-navy-900 border-b-2 border-navy-900 bg-slate-50 transition cursor-pointer';
-  const off = 'flex-1 py-3.5 text-sm font-semibold text-slate-500 hover:text-navy-900 transition cursor-pointer';
-  const isLogin = tab === 'login';
-  $('tab-member-login').className = isLogin ? on : off;
-  $('tab-member-register').className = isLogin ? off : on;
-  $('form-member-login').classList.toggle('hidden', !isLogin);
-  $('form-member-register').classList.toggle('hidden', isLogin);
-  if (!isLogin) loadTakenPositions();
+async function drawPositions() {
+  const dept = $('#reg-department').value;
+  const box = $('#reg-positions');
+  if (!dept) { box.innerHTML = '<p class="hint mt-0">先選部門</p>'; return; }
+  if (!S.taken) S.taken = await rpc('rb_taken_positions').catch(() => []);
+  box.innerHTML = validPositions(dept).map((p, i) => {
+    const lim = positionLimit(dept, p);
+    const n = (S.taken.find((t) => t.department === dept && t.position === p) || {}).taken || 0;
+    const full = lim && n >= lim;
+    return `<label class="chip"><input type="radio" class="sr-only" name="reg-position" id="reg-pos-${i}" value="${esc(p)}" ${full ? 'disabled' : ''}>${esc(p)}${
+      full ? '<span class="text-[13px] font-normal">（已有人）</span>' : ''}</label>`;
+  }).join('');
 }
 
-async function loadTakenPositions() {
-  try {
-    const { data, error } = await sb.rpc('rb_taken_positions');
-    if (error) throw error;
-    state.taken = data || [];
-  } catch (_) {
-    state.taken = [];
-  }
-  onRegisterDepartmentChange();
+function loginErr(error) {
+  const m = error?.message || '';
+  if (/invalid login credentials/i.test(m)) return '信箱或密碼不正確';
+  if (/banned/i.test(m)) return `這個帳號已停用，如有疑問請寄信到 ${FINANCE_MAIL}`;
+  if (/rate limit|too many/i.test(m)) return '嘗試太多次了，請稍等幾分鐘再試';
+  return errText(error);
 }
 
-function takenCount(dept, pos) {
-  const row = state.taken.find((t) => t.department === dept && t.position === pos);
-  return row ? Number(row.taken) : 0;
-}
-
-function onRegisterDepartmentChange() {
-  const dept = $('reg-department').value;
-  const posEl = $('reg-position');
-  const prev = posEl.value;
-  posEl.innerHTML = '';
-  if (!dept) {
-    posEl.add(new Option('請先選擇部門 / 單位', ''));
-    return;
-  }
-  let positions;
-  if (dept === '會長') positions = [['會長', 1]];
-  else if (dept === '副會長') positions = [['副會長', 2]];
-  else if (dept === '學生議會') positions = [['議長', 1], ['副議長', 1], ['議員', 0]];
-  else if (dept === '評委會') positions = [['主席', 1], ['副主席', 1], ['委員', 0]];
-  else if (dept === '選委會') positions = [['主委', 1], ['副主委', 1], ['委員', 0]];
-  else positions = [['部長', 1], ['次長', 1], ['部員', 0]];
-
-  let firstEnabled = '';
-  positions.forEach(([pos, limit]) => {
-    const used = limit ? takenCount(dept, pos) : 0;
-    const full = limit > 0 && used >= limit;
-    let label = pos;
-    if (full) label = `${pos}（已額滿・限 ${limit} 名）`;
-    else if (limit > 1) label = `${pos}（剩餘 ${limit - used} 名）`;
-    const opt = new Option(label, pos);
-    opt.disabled = full;
-    posEl.add(opt);
-    if (!full && !firstEnabled) firstEnabled = pos;
-  });
-  const stillOk = positions.some(([pos]) => pos === prev) && !posEl.querySelector(`option[value="${CSS.escape(prev)}"]`)?.disabled;
-  posEl.value = stillOk ? prev : firstEnabled;
-}
-
-async function handleMemberLogin(e) {
+async function onLogin(e) {
   e.preventDefault();
-  const btn = e.submitter || e.target.querySelector('button[type=submit]');
-  await withBusy(btn, async () => {
-    const email = cleanText($('login-email').value).replace(/\s/g, '').toLowerCase();
-    const password = $('login-password').value;
-    const { error } = await sb.auth.signInWithPassword({ email, password });
+  const form = e.currentTarget;
+  clearErrors(form);
+  const email = $('#login-email').value.trim().toLowerCase();
+  const pw = $('#login-password').value;
+  const errs = [];
+  if (!isEmail(email)) errs.push([$('#login-email'), '請填註冊時的信箱']);
+  if (!pw) errs.push([$('#login-password'), '請填密碼']);
+  if (!showErrors(errs)) return;
+  await withBusy(form.querySelector('[type=submit]'), async () => {
+    setPublic($('#login-public').checked);
+    const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });
+    if (error) { formAlert(form, loginErr(error)); return; }
+    $('#login-password').value = '';
+    S.session = data.session;
+    S.profile = null;
+    S.lastActive = Date.now();
+    try { await loadProfile(); } catch (err) { toast(errText(err), 'error'); }
+    go('#/');
+  });
+}
+
+async function onRegister(e) {
+  e.preventDefault();
+  const form = e.currentTarget;
+  clearErrors(form);
+  const dept = $('#reg-department').value;
+  const pos = form.querySelector('input[name=reg-position]:checked')?.value || '';
+  const name = clean($('#reg-fullname').value);
+  const email = $('#reg-email').value.trim().toLowerCase();
+  const pw = $('#reg-password').value;
+  const pw2 = $('#reg-password2').value;
+  const errs = [];
+  if (!dept) errs.push([$('#reg-department'), '請選擇部門／單位']);
+  if (dept && !pos) errs.push([$('#reg-positions').closest('fieldset'), '請選擇職位', form.querySelector('input[name=reg-position]:not(:disabled)')]);
+  if (!name || name.length > 30 || /[<>]/.test(name)) errs.push([$('#reg-fullname'), '請填真實姓名（1～30 字，不能包含 < 或 >）']);
+  if (!isEmail(email)) errs.push([$('#reg-email'), 'Email 格式不正確']);
+  if (pw.length < 8 || pw.length > 72) errs.push([$('#reg-password'), '密碼需要 8～72 個字元']);
+  else if (pw !== pw2) errs.push([$('#reg-password2'), '兩次輸入的密碼不一樣']);
+  if (!$('#reg-consent').checked) errs.push([$('#reg-consent'), '請先閱讀並同意個人資料蒐集告知']);
+  if (!showErrors(errs)) return;
+  await withBusy(form.querySelector('[type=submit]'), async () => {
+    try {
+      await api('register', { fullName: name, email, password: pw, department: dept, position: pos, consent: true }, false);
+    } catch (err) {
+      formAlert(form, err.message);
+      form.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
+      return;
+    }
+    S.taken = null;
+    setPublic(false);
+    const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });
+    form.reset();
+    drawPositions();
     if (error) {
-      showToast(friendlyError(error), 'error');
+      toast('帳號已建立，等財務部核准後就能登入');
+      renderAuth('login');
       return;
     }
-    const prof = await loadProfile().catch(() => null);
-    if (!prof) {
-      await sb.auth.signOut({ scope: 'local' });
-      showToast('這個帳號不是報帳系統的帳號，請先建立報帳帳號', 'error');
-      return;
-    }
-    $('login-password').value = '';
-    await switchPortalMode('user');
-    showToast(`歡迎回來，${prof.department} ${prof.full_name}！`, 'success');
+    S.session = data.session;
+    await loadProfile().catch(() => {});
+    toast('帳號已建立，等財務部核准');
+    go('#/');
   });
 }
 
-async function handleMemberRegister(e) {
-  e.preventDefault();
-  const btn = e.submitter || e.target.querySelector('button[type=submit]');
-  await withBusy(btn, async () => {
-    const department = $('reg-department').value;
-    const position = $('reg-position').value;
-    const fullName = cleanText($('reg-fullname').value);
-    const email = cleanText($('reg-email').value).replace(/\s/g, '').toLowerCase();
-    const password = $('reg-password').value;
-    const confirm = $('reg-password-confirm').value;
-
-    if (!department || !position) return showToast('請完整選擇部門與職位', 'error');
-    if (fullName.length < 1 || fullName.length > 30 || hasBadChars(fullName)) {
-      return showToast('姓名格式不正確（1～30 字，不能包含 < 或 >）', 'error');
-    }
-    if (password.length < 8) return showToast('密碼至少需要 8 個字元', 'error');
-    if (password !== confirm) return showToast('兩次輸入的密碼不一致', 'error');
-
-    try {
-      await callApi('register', { fullName, email, password, department, position });
-    } catch (err) {
-      showToast(friendlyError(err), 'error');
-      loadTakenPositions();
-      return;
-    }
-    const { error } = await sb.auth.signInWithPassword({ email, password });
-    if (error) {
-      showToast('帳號已建立，請用剛剛的信箱和密碼登入', 'success');
-      switchAuthTab('login');
-      $('login-email').value = email;
-      return;
-    }
-    await loadProfile();
-    ['reg-fullname', 'reg-email', 'reg-password', 'reg-password-confirm'].forEach((id) => { $(id).value = ''; });
-    await switchPortalMode('user');
-    showToast('報帳帳號已建立並自動登入！之後用常用信箱和密碼登入', 'success');
-  });
-}
-
-function openForgotPasswordModal() {
-  ['forgot-email-input', 'reset-token-input', 'reset-new-password', 'reset-confirm-password'].forEach((id) => { $(id).value = ''; });
-  $('forgot-email-input').value = cleanText($('login-email').value);
-  $('forgot-step-1').classList.remove('hidden');
-  $('forgot-step-2').classList.add('hidden');
-  openModal('forgot-password-modal');
-}
-
-async function sendPasswordResetEmail() {
-  await withBusy($('forgot-send-btn'), async () => {
-    const email = cleanText($('forgot-email-input').value).replace(/\s/g, '').toLowerCase();
-    if (!email) return showToast('請輸入註冊時填寫的電子信箱', 'error');
-    try {
-      const res = await callApi('reset-request', { email });
-      state.pending.resetEmail = email;
-      $('reset-target-email').textContent = email;
-      $('forgot-step-1').classList.add('hidden');
-      $('forgot-step-2').classList.remove('hidden');
-      showToast(res.message || '已送出驗證碼寄送要求', 'success');
-    } catch (err) {
-      showToast(friendlyError(err), 'error');
-    }
-  });
-}
-
-async function confirmPasswordReset() {
-  await withBusy($('forgot-confirm-btn'), async () => {
-    const code = cleanText($('reset-token-input').value).replace(/\s/g, '');
-    const newPassword = $('reset-new-password').value;
-    if (!/^[0-9]{6}$/.test(code)) return showToast('請輸入信件中的 6 位數驗證碼', 'error');
-    if (newPassword.length < 8) return showToast('新密碼至少需要 8 個字元', 'error');
-    if (newPassword !== $('reset-confirm-password').value) return showToast('兩次輸入的新密碼不一致', 'error');
-    try {
-      await callApi('reset-confirm', { email: state.pending.resetEmail, code, newPassword });
-      closeModal('forgot-password-modal');
-      $('login-email').value = state.pending.resetEmail;
-      $('login-password').value = '';
-      showToast('密碼重設成功！請使用新密碼登入', 'success');
-    } catch (err) {
-      showToast(friendlyError(err), 'error');
-    }
-  });
-}
-
-function openChangePasswordModal() {
-  $('change-new-password').value = '';
-  $('change-confirm-password').value = '';
-  openModal('change-password-modal');
-}
-
-async function confirmChangePassword() {
-  await withBusy($('change-password-btn'), async () => {
-    const pw = $('change-new-password').value;
-    if (pw.length < 8) return showToast('新密碼至少需要 8 個字元', 'error');
-    if (pw !== $('change-confirm-password').value) return showToast('兩次輸入的新密碼不一致', 'error');
-    const { error } = await sb.auth.updateUser({ password: pw });
-    if (error) return showToast(friendlyError(error), 'error');
-    closeModal('change-password-modal');
-    showToast('密碼已更新！下次請用新密碼登入', 'success');
-  });
-}
-
-// ==================== 前台：報帳日期、送出、取消 ====================
-function getAvailableReimbursementDates() {
-  const s = state.settings;
-  const p = state.profile;
-  if (!s || !p) return [];
-  const now = new Date();
-  const start = new Date(s.start_date + 'T00:00:00');
-  const end = new Date(s.end_date + 'T23:59:59');
-  const regularDay = Number(s.regular_day);
-  const specialDay = Number(s.special_day);
-  const results = [];
-  for (const cursor = new Date(start); cursor <= end; cursor.setDate(cursor.getDate() + 1)) {
-    const dow = cursor.getDay();
-    let startTime = null;
-    let endTime = null;
-    if (dow === regularDay) {
-      startTime = s.regular_start; endTime = s.regular_end;
-    } else if (p.can_special && dow === specialDay) {
-      startTime = s.special_start; endTime = s.special_end;
-    } else {
-      continue;
-    }
-    // 每週日 23:59 截止次週的報帳登記
-    const cutoff = new Date(cursor);
-    cutoff.setDate(cursor.getDate() - dow);
-    cutoff.setHours(23, 59, 59, 999);
-    if (now <= cutoff) {
-      results.push({ date: formatDateYMD(cursor), weekday: WEEKDAY_NAMES[dow], startTime, endTime, cutoff });
-    }
-  }
-  return results;
-}
-
-async function refreshMemberDashboard() {
-  const p = state.profile;
-  if (!p) return;
-  $('mem-card-info').textContent = `${p.department}｜${p.position} ${p.full_name}`;
-  $('mem-card-email').textContent = p.email || '-';
-  if (!$('f-payee').value) $('f-payee').value = p.full_name;
-  if (!$('f-department').dataset.touched) $('f-department').value = p.department;
-
-  const dates = getAvailableReimbursementDates();
-  const select = $('f-date');
-  const prev = select.value;
-  select.innerHTML = '';
-  if (dates.length === 0) {
-    select.add(new Option('本學期目前無可登記之報帳日', ''));
-    $('mem-available-dates-summary').textContent = '目前無開放日期';
-    $('mem-deadline-countdown').textContent = '本學期開放登記時段已結束，若有特殊需求請聯繫財務部。';
-  } else {
-    dates.forEach((d) => {
-      const opt = new Option(`${d.date} (${d.weekday}) ${d.startTime} - ${d.endTime}`, d.date);
-      opt.dataset.start = d.startTime;
-      opt.dataset.end = d.endTime;
-      select.add(opt);
-    });
-    if (dates.some((d) => d.date === prev)) select.value = prev;
-    $('mem-available-dates-summary').textContent = `最近開放：${dates[0].date} (${dates[0].weekday})，共 ${dates.length} 個時段可選`;
-    $('mem-deadline-countdown').textContent = `最近場次（${dates[0].date}）將於 ${formatDateYMD(dates[0].cutoff)} 23:59 截止登記。`;
-    onReimbursementDateChange();
-  }
-  await loadMyRecords();
-}
-
-function onReimbursementDateChange() {
-  const select = $('f-date');
-  const opt = select.options[select.selectedIndex];
-  if (!opt || !opt.dataset.start) return;
-  const timeInput = $('f-time');
-  timeInput.min = opt.dataset.start;
-  timeInput.max = opt.dataset.end;
-  if (!timeInput.value || timeInput.value < opt.dataset.start || timeInput.value > opt.dataset.end) {
-    timeInput.value = opt.dataset.start;
-  }
-  $('f-time-hint').textContent = `限定時段：${opt.dataset.start} - ${opt.dataset.end}`;
-}
-
-function handleCategoryBoxInput(el, idx) {
-  let val = el.value.normalize('NFKC').toUpperCase();
-  val = idx === 2 ? val.replace(/[^0-9R]/g, '') : val.replace(/[^0-9]/g, '');
-  if (idx === 2 && val.includes('R')) val = 'R';
-  el.value = val.slice(0, 2);
-  if ((el.value.length >= 2 || el.value === 'R') && idx < 4) {
-    const next = $(`f-cat-${idx + 1}`);
-    if (next) next.focus();
-  }
-}
-
-function handleCategoryBoxKeydown(e, idx) {
-  if (e.key === 'Backspace' && e.target.value === '' && idx > 1) {
-    const prev = $(`f-cat-${idx - 1}`);
-    if (prev) prev.focus();
-  }
-}
-
-function resetReimbursementForm() {
-  ['f-cat-1', 'f-cat-2', 'f-cat-3', 'f-cat-4', 'f-account-name', 'f-amount'].forEach((id) => { $(id).value = ''; });
-  if (state.profile) {
-    $('f-payee').value = state.profile.full_name;
-    $('f-department').value = state.profile.department;
-    delete $('f-department').dataset.touched;
-  }
-  document.querySelector('input[name="f-flow-type"][value="支出"]').checked = true;
-  $('f-method').value = '預先登記';
-  onReimbursementDateChange();
-}
-
-async function handleReimbursementSubmit(e) {
-  e.preventDefault();
-  if (!state.profile) return;
-  await withBusy($('submit-reimbursement-btn'), async () => {
-    const select = $('f-date');
-    const opt = select.options[select.selectedIndex];
-    if (!select.value || !opt || !opt.dataset.start) return showToast('目前無可選擇的報帳日期', 'error');
-    const arrival = $('f-time').value;
-    if (!arrival || arrival < opt.dataset.start || arrival > opt.dataset.end) {
-      return showToast(`到達時間必須介於 ${opt.dataset.start} 至 ${opt.dataset.end} 之間`, 'error');
-    }
-    const cats = [1, 2, 3, 4].map((i) => $(`f-cat-${i}`).value.normalize('NFKC').toUpperCase().trim());
-    const catOk = /^[0-9]{1,2}$/.test(cats[0]) && /^([0-9]{1,2}|R)$/.test(cats[1]) && /^[0-9]{1,2}$/.test(cats[2]) && /^[0-9]{1,2}$/.test(cats[3]);
-    if (!catOk) return showToast('類款科目格式不正確：每格 1～2 位數字，第 2 格可填 R', 'error');
-    const payee = cleanText($('f-payee').value);
-    if (payee.length < 1 || payee.length > 30 || hasBadChars(payee)) {
-      return showToast('實際領錢人姓名格式不正確（1～30 字，不能包含 < 或 >）', 'error');
-    }
-    const accountName = cleanText($('f-account-name').value);
-    if (accountName.length < 1 || accountName.length > 60 || hasBadChars(accountName)) {
-      return showToast('科目名稱格式不正確（1～60 字，不能包含 < 或 >）', 'error');
-    }
-    const amount = Number($('f-amount').value);
-    if (!Number.isInteger(amount) || amount < 1 || amount > 10000000) {
-      return showToast('報帳金額需為 1～10,000,000 的整數', 'error');
-    }
-
-    const { data, error } = await sb.rpc('rb_submit_record', {
-      p_date: select.value,
-      p_time: arrival,
-      p_payee: payee,
-      p_department: $('f-department').value,
-      p_category_code: cats.join('-'),
-      p_account_name: accountName,
-      p_flow_type: document.querySelector('input[name="f-flow-type"]:checked').value,
-      p_method: $('f-method').value,
-      p_amount: amount,
-    });
-    if (error) return showToast(friendlyError(error), 'error');
-
-    callApi('kick').catch(() => {});
-    ['f-cat-1', 'f-cat-2', 'f-cat-3', 'f-cat-4', 'f-account-name', 'f-amount'].forEach((id) => { $(id).value = ''; });
-    showToast(`報帳登記已送出（單號 ${data.id}），確認信會寄到 ${state.profile.email}`, 'success');
-    await loadMyRecords();
-  });
-}
-
-async function loadMyRecords() {
-  if (!state.profile) return;
-  try {
-    state.myRecords = await fetchAll(() => sb.from('rb_records').select('*')
-      .eq('submitter_id', state.profile.id).order('created_at', { ascending: false }));
-    renderMyRecords();
-    setConnection(true, '雲端資料庫已連線');
-  } catch (err) {
-    setConnection(false, '連線失敗，點擊重試');
-  }
-}
-
-function renderMyRecords() {
-  const tbody = $('my-records-tbody');
-  const list = state.myRecords;
-  $('my-records-count').textContent = `${list.length} 筆紀錄`;
-  if (list.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-slate-400 text-xs">您目前尚未送出任何報帳紀錄</td></tr>';
-    return;
-  }
-  tbody.innerHTML = list.map((r) => {
-    const actual = r.actual_amount !== null && r.actual_amount !== undefined
-      ? `NT$ ${money(r.actual_amount)}`
-      : '<span class="text-slate-400 font-normal">尚未核定</span>';
-    let status;
-    if (r.is_cancelled) status = '<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-200 text-slate-600">已取消（無效）</span>';
-    else if (r.is_completed) status = '<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-900">✓ 已完成報帳</span>';
-    else status = '<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900">待現場核銷</span>';
-    const cancelBtn = !r.is_cancelled && !r.is_completed
-      ? `<button type="button" data-id="${esc(r.id)}" onclick="openCancelModal(this.dataset.id)"
-          class="px-3 py-1 rounded-lg bg-red-50 hover:bg-red-900 text-red-800 hover:text-white border border-red-200 text-xs font-bold transition cursor-pointer">取消報帳</button>`
-      : '<span class="text-xs text-slate-400">-</span>';
-    return `
-      <tr class="${r.is_cancelled ? 'bg-slate-100/70 text-slate-400' : 'hover:bg-slate-50'}">
-        <td class="py-3 px-4 font-semibold">${esc(r.reimbursement_date)} (${esc(weekdayOf(r.reimbursement_date))})<div class="text-xs font-mono text-slate-400 font-normal">${esc(r.id)}</div></td>
-        <td class="py-3 px-4 font-mono text-xs">${esc(hhmm(r.arrival_time))}</td>
-        <td class="py-3 px-4">${esc(r.payee)}</td>
-        <td class="py-3 px-4">
-          <div class="font-semibold text-navy-900">${esc(r.department)}｜<span class="font-mono">${esc(r.category_code)}</span></div>
-          <div class="text-xs text-slate-500">${esc(r.account_name)}</div>
-        </td>
-        <td class="py-3 px-4 text-xs">${esc(r.flow_type)} / ${esc(r.method)}</td>
-        <td class="py-3 px-4 text-right font-mono font-semibold">NT$ ${money(r.amount)}</td>
-        <td class="py-3 px-4 text-right font-mono font-bold bg-slate-50">${actual}</td>
-        <td class="py-3 px-4 text-center bg-slate-50">${status}</td>
-        <td class="py-3 px-4 text-center">${cancelBtn}</td>
-      </tr>`;
-  }).join('');
-}
-
-function openCancelModal(recordId) {
-  const r = state.myRecords.find((x) => x.id === recordId);
-  if (!r) return;
-  state.pending.cancelId = recordId;
-  $('cancel-reason-input').value = '';
-  $('cancel-record-summary').innerHTML = `
-    <div><strong>報帳單號：</strong>${esc(r.id)}</div>
-    <div><strong>報帳日期：</strong>${esc(r.reimbursement_date)} ${esc(hhmm(r.arrival_time))}</div>
-    <div><strong>科目與金額：</strong>[${esc(r.category_code)}] ${esc(r.account_name)}（NT$ ${money(r.amount)}）</div>`;
-  openModal('cancel-modal');
-}
-
-async function confirmCancelRecord() {
-  const id = state.pending.cancelId;
-  if (!id) return;
-  await withBusy($('cancel-confirm-btn'), async () => {
-    const reason = cleanText($('cancel-reason-input').value);
-    if (hasBadChars(reason)) return showToast('取消原因不能包含 < 或 >', 'error');
-    const { error } = await sb.rpc('rb_cancel_record', { p_id: id, p_reason: reason });
-    if (error) return showToast(friendlyError(error), 'error');
-    callApi('kick').catch(() => {});
-    closeModal('cancel-modal');
-    state.pending.cancelId = null;
-    showToast(`已取消單號 ${id}，系統會寄信通知財務部與您`, 'warning');
-    await loadMyRecords();
-  });
-}
-
-// ==================== 後台：登入與分頁 ====================
-async function handleAdminLogin(e) {
-  e.preventDefault();
-  const btn = e.submitter || e.target.querySelector('button[type=submit]');
-  await withBusy(btn, async () => {
-    const email = cleanText($('admin-email-input').value).replace(/\s/g, '').toLowerCase();
-    const password = $('admin-pass-input').value;
-    const { error } = await sb.auth.signInWithPassword({ email, password });
-    if (error) return showToast(friendlyError(error), 'error');
-    const prof = await loadProfile().catch(() => null);
-    if (!prof || !prof.is_admin) {
-      await sb.auth.signOut({ scope: 'local' });
-      state.profile = null;
-      updateHeaderUserPill();
-      return showToast('這個帳號沒有財務部管理權限', 'error');
-    }
-    $('admin-pass-input').value = '';
-    await switchPortalMode('admin');
-    showToast('已成功登入學生會財務部管理後台', 'success');
-  });
-}
-
-function switchAdminTab(tab) {
-  ['records', 'permissions', 'settings', 'email'].forEach((t) => {
-    const active = t === tab;
-    $(`admin-panel-${t}`).classList.toggle('hidden', !active);
-    $(`admin-tab-btn-${t}`).className = active
-      ? 'flex-1 sm:flex-none px-5 py-2.5 rounded-xl text-sm font-bold bg-navy-900 text-slate-100 transition cursor-pointer'
-      : 'flex-1 sm:flex-none px-5 py-2.5 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer';
-  });
-  if (tab === 'settings') loadSettingsToForm();
-}
-
-async function loadAdminData() {
-  if (!state.profile?.is_admin) return;
-  try {
-    const [records, users, emails, left] = await Promise.all([
-      fetchAll(() => sb.from('rb_records').select('*').order('created_at', { ascending: false })),
-      fetchAll(() => sb.from('rb_profiles').select('*').order('created_at', { ascending: true })),
-      sb.from('rb_email_queue').select('id, template_key, to_email, subject, body, status, error, sent_at, created_at')
-        .order('created_at', { ascending: false }).limit(100),
-      sb.rpc('rb_emails_left_24h'),
-    ]);
-    if (emails.error) throw emails.error;
-    state.admin.records = records;
-    state.admin.users = users.sort((a, b) => DEPARTMENTS.indexOf(a.department) - DEPARTMENTS.indexOf(b.department));
-    state.admin.emails = emails.data || [];
-    state.admin.emailsLeft = left.error ? null : left.data;
-    state.admin.loaded = true;
-    populateDateFilter();
-    renderAdminTable();
-    renderAdminUsersTable();
-    renderEmailLogs();
-    setConnection(true, '雲端資料庫已連線');
-  } catch (err) {
-    setConnection(false, '連線失敗，點擊重試');
-    showToast(friendlyError(err), 'error');
-  }
-}
-
-// ==================== 後台：報帳總表 ====================
-function populateDateFilter() {
-  const select = $('filter-date');
-  const current = select.value;
-  const dates = Array.from(new Set(state.admin.records.map((r) => r.reimbursement_date))).sort();
-  select.innerHTML = '';
-  select.add(new Option('所有報帳日期', 'ALL'));
-  dates.forEach((d) => select.add(new Option(`${d} (${weekdayOf(d)})`, d)));
-  select.value = dates.includes(current) ? current : 'ALL';
-}
-
-function filteredAdminRecords() {
-  const fDate = $('filter-date').value;
-  const fDept = $('filter-dept').value;
-  const fStatus = $('filter-status').value;
-  return state.admin.records.filter((r) => {
-    if (fDate !== 'ALL' && r.reimbursement_date !== fDate) return false;
-    if (fDept !== 'ALL' && r.department !== fDept) return false;
-    if (fStatus === 'VALID' && r.is_cancelled) return false;
-    if (fStatus === 'COMPLETED' && (r.is_cancelled || !r.is_completed)) return false;
-    if (fStatus === 'PENDING' && (r.is_cancelled || r.is_completed)) return false;
-    if (fStatus === 'CANCELLED' && !r.is_cancelled) return false;
-    return true;
-  });
-}
-
-function renderAdminTable() {
-  const valid = state.admin.records.filter((r) => !r.is_cancelled);
-  $('stat-total-count').textContent = valid.length;
-  $('stat-expense-sum').textContent = `NT$ ${money(valid.filter((r) => r.flow_type === '支出').reduce((s, r) => s + Number(r.amount || 0), 0))}`;
-  $('stat-actual-sum').textContent = `NT$ ${money(valid.filter((r) => r.actual_amount !== null).reduce((s, r) => s + Number(r.actual_amount || 0), 0))}`;
-  $('stat-completed-ratio').textContent = `${valid.filter((r) => r.is_completed).length} / ${valid.length}`;
-
-  const tbody = $('admin-records-tbody');
-  const list = filteredAdminRecords();
-  if (list.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="13" class="py-10 text-center text-slate-400 text-sm">目前沒有符合篩選條件的報帳資料</td></tr>';
-    return;
-  }
-  tbody.innerHTML = list.map((r) => {
-    const rowBg = r.is_cancelled ? 'bg-slate-100/80 text-slate-400' : (r.is_completed ? 'bg-slate-50/70' : 'hover:bg-slate-100/50');
-    const flow = r.flow_type === '收入'
-      ? '<span class="px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-900">收入</span>'
-      : '<span class="px-2 py-0.5 rounded text-xs font-bold bg-red-100 text-red-900">支出</span>';
-    const actualVal = r.actual_amount !== null && r.actual_amount !== undefined ? r.actual_amount : '';
-    const statusCell = r.is_cancelled
-      ? `<span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-slate-300 text-slate-700" title="${esc(r.cancel_reason || '申請人已取消')}">已取消（無效）</span>`
-      : `<button type="button" data-id="${esc(r.id)}" onclick="toggleRecordCompleted(this.dataset.id, this)"
-          class="px-3 py-1 rounded-full text-xs font-bold transition cursor-pointer disabled:opacity-60 ${r.is_completed ? 'bg-navy-900 text-slate-100 shadow-sm' : 'bg-white border border-slate-400 text-slate-700 hover:bg-slate-100'}">
-          ${r.is_completed ? '✓ 已完成報帳' : '未完成（點擊核銷）'}</button>`;
-    return `
-      <tr class="${rowBg} transition">
-        <td class="py-3 px-3 font-semibold ${r.is_cancelled ? 'line-through' : 'text-navy-900'}">${esc(r.reimbursement_date)} <span class="text-xs text-slate-500">(${esc(weekdayOf(r.reimbursement_date))})</span><div class="text-xs font-mono font-normal text-slate-400 no-underline">${esc(r.id)}</div></td>
-        <td class="py-3 px-3 font-mono text-xs">${esc(hhmm(r.arrival_time))}</td>
-        <td class="py-3 px-3">
-          <div class="font-semibold ${r.is_cancelled ? '' : 'text-navy-900'}">${esc(r.submitter_name)} <span class="text-xs text-slate-500">(${esc(r.submitter_position)})</span></div>
-          <div class="text-xs text-slate-500 font-mono">${esc(r.submitter_email)}</div>
-        </td>
-        <td class="py-3 px-3 font-medium">${esc(r.payee)}</td>
-        <td class="py-3 px-3">${esc(r.department)}</td>
-        <td class="py-3 px-3 font-mono font-bold text-navy-800">${esc(r.category_code)}</td>
-        <td class="py-3 px-3 max-w-xs truncate" title="${esc(r.account_name)}">${esc(r.account_name)}</td>
-        <td class="py-3 px-3">${flow}</td>
-        <td class="py-3 px-3 text-xs">${esc(r.method)}</td>
-        <td class="py-3 px-3 text-right font-mono font-semibold ${r.is_cancelled ? 'line-through' : 'text-navy-900'}">NT$ ${money(r.amount)}</td>
-        <td class="py-3 px-3 text-right bg-slate-100/80">
-          <input type="number" min="0" max="100000000" step="1" value="${esc(actualVal)}" ${r.is_cancelled ? 'disabled' : ''} placeholder="輸入實際金額"
-            data-id="${esc(r.id)}" onchange="updateActualAmount(this.dataset.id, this.value, this)" aria-label="單號 ${esc(r.id)} 實際金額"
-            class="w-28 text-right font-mono font-bold rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-navy-900 focus:outline-none focus:ring-2 focus:ring-slate-500 disabled:bg-slate-200 disabled:text-slate-400" />
-        </td>
-        <td class="py-3 px-3 text-center bg-slate-200/40">${statusCell}</td>
-        <td class="py-3 px-3 text-center">
-          <button type="button" data-id="${esc(r.id)}" onclick="openAdminDeleteModal(this.dataset.id)"
-            class="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-900 text-red-800 hover:text-white border border-red-200 hover:border-red-900 text-xs font-bold transition cursor-pointer">刪除</button>
-        </td>
-      </tr>`;
-  }).join('');
-}
-
-async function updateActualAmount(recordId, val, input) {
-  const r = state.admin.records.find((x) => x.id === recordId);
-  if (!r || r.is_cancelled) return;
-  const raw = String(val ?? '').normalize('NFKC').trim();
-  const amount = raw === '' ? null : Number(raw);
-  if (amount !== null && (!Number.isInteger(amount) || amount < 0 || amount > 100000000)) {
-    showToast('實際金額需為 0 以上的整數', 'error');
-    if (input) input.value = r.actual_amount ?? '';
-    return;
-  }
-  const { data, error } = await sb.from('rb_records').update({ actual_amount: amount }).eq('id', recordId).select().single();
-  if (error) {
-    showToast(friendlyError(error), 'error');
-    if (input) input.value = r.actual_amount ?? '';
-    return;
-  }
-  Object.assign(r, data);
-  renderAdminTable();
-  showToast(`已更新單號 ${recordId} 之實際金額`, 'success');
-}
-
-async function toggleRecordCompleted(recordId, btn) {
-  const r = state.admin.records.find((x) => x.id === recordId);
-  if (!r || r.is_cancelled) return;
-  await withBusy(btn, async () => {
-    const next = !r.is_completed;
-    const patch = { is_completed: next };
-    if (next && (r.actual_amount === null || r.actual_amount === undefined)) patch.actual_amount = Number(r.amount);
-    const { data, error } = await sb.from('rb_records').update(patch).eq('id', recordId).select().single();
-    if (error) return showToast(friendlyError(error), 'error');
-    Object.assign(r, data);
-    renderAdminTable();
-    showToast(`單號 ${recordId} 已標記為「${next ? '已完成報帳' : '未完成報帳'}」`, 'info');
-  });
-}
-
-function openAdminDeleteModal(recordId) {
-  const r = state.admin.records.find((x) => x.id === recordId);
-  if (!r) return;
-  state.pending.deleteRecordId = recordId;
-  $('admin-delete-record-summary').innerHTML = `
-    <div><strong>報帳單號：</strong>${esc(r.id)}</div>
-    <div><strong>報帳日期：</strong>${esc(r.reimbursement_date)} ${esc(hhmm(r.arrival_time))}</div>
-    <div><strong>部門與填報人：</strong>${esc(r.department)}｜${esc(r.submitter_name)}（領錢人：${esc(r.payee)}）</div>
-    <div><strong>科目與金額：</strong>[${esc(r.category_code)}] ${esc(r.account_name)}（NT$ ${money(r.amount)}）</div>`;
-  openModal('admin-delete-modal');
-}
-
-async function confirmAdminDeleteRecord() {
-  const id = state.pending.deleteRecordId;
-  if (!id) return;
-  await withBusy($('admin-delete-confirm-btn'), async () => {
-    const { error } = await sb.from('rb_records').delete().eq('id', id);
-    if (error) return showToast(friendlyError(error), 'error');
-    state.admin.records = state.admin.records.filter((r) => r.id !== id);
-    closeModal('admin-delete-modal');
-    state.pending.deleteRecordId = null;
-    populateDateFilter();
-    renderAdminTable();
-    showToast(`已永久刪除單號 ${id}`, 'warning');
-  });
-}
-
-// ==================== 後台：人員與權限 ====================
-function renderAdminUsersTable() {
-  const tbody = $('admin-users-tbody');
-  const users = state.admin.users;
-  if (users.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8" class="py-8 text-center text-slate-400 text-xs">目前尚無已註冊人員</td></tr>';
-    return;
-  }
-  const me = state.profile?.id;
-  tbody.innerHTML = users.map((u) => {
-    const self = u.id === me;
-    return `
-      <tr class="hover:bg-slate-50 transition">
-        <td class="py-3.5 px-5 font-semibold text-navy-900">${esc(u.full_name)}${self ? ' <span class="text-xs text-slate-400">（你）</span>' : ''}</td>
-        <td class="py-3.5 px-5 font-mono text-xs text-slate-600">${esc(u.email)}</td>
-        <td class="py-3.5 px-5">${esc(u.department)}</td>
-        <td class="py-3.5 px-5">
-          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${u.position === '部長' ? 'bg-navy-900 text-slate-100' : 'bg-slate-200 text-slate-700'}">${esc(u.position)}</span>
-        </td>
-        <td class="py-3.5 px-5 text-center">
-          <button type="button" data-id="${esc(u.id)}" onclick="toggleUserSpecial(this.dataset.id, this)"
-            class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-60 ${u.can_special ? 'bg-navy-800 text-slate-100 hover:bg-navy-700' : 'bg-slate-200 text-slate-600 hover:bg-slate-300'}">
-            ${u.can_special ? '已開啟特別時段權限' : '一般權限（點擊開啟）'}</button>
-        </td>
-        <td class="py-3.5 px-5 text-center">
-          <button type="button" data-id="${esc(u.id)}" onclick="toggleUserAdmin(this.dataset.id)" ${self ? 'disabled title="不能修改自己的管理權限"' : ''}
-            class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${u.is_admin ? 'bg-emerald-800 text-white hover:bg-emerald-700' : 'bg-slate-200 text-slate-600 hover:bg-slate-300'}">
-            ${u.is_admin ? '✓ 管理員' : '一般成員'}</button>
-        </td>
-        <td class="py-3.5 px-5 text-center">
-          <button type="button" data-id="${esc(u.id)}" onclick="openAdminSetPasswordModal(this.dataset.id)"
-            class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-navy-800 text-xs font-bold cursor-pointer">重設密碼</button>
-        </td>
-        <td class="py-3.5 px-5 text-center">
-          <button type="button" data-id="${esc(u.id)}" onclick="openAdminDeleteUserModal(this.dataset.id)" ${self ? 'disabled title="不能刪除自己"' : ''}
-            class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-900 text-red-800 hover:text-white border border-red-200 hover:border-red-900 text-xs font-bold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">刪除</button>
-        </td>
-      </tr>`;
-  }).join('');
-}
-
-async function toggleUserSpecial(userId, btn) {
-  const u = state.admin.users.find((x) => x.id === userId);
-  if (!u) return;
-  await withBusy(btn, async () => {
-    const { data, error } = await sb.from('rb_profiles').update({ can_special: !u.can_special }).eq('id', userId).select().single();
-    if (error) return showToast(friendlyError(error), 'error');
-    Object.assign(u, data);
-    renderAdminUsersTable();
-    showToast(`已更新「${u.full_name}」的例會報帳權限`, 'success');
-  });
-}
-
-function toggleUserAdmin(userId) {
-  const u = state.admin.users.find((x) => x.id === userId);
-  if (!u || u.id === state.profile?.id) return;
-  const next = !u.is_admin;
-  openConfirm({
-    title: next ? '開通財務部管理權限？' : '關閉財務部管理權限？',
-    html: next
-      ? `<p>開通後，<strong>${esc(u.full_name)}</strong>（${esc(u.department)} ${esc(u.position)}）可以看到所有人的報帳資料、核銷、刪除單據與管理人員。</p><p class="mt-2 text-xs text-slate-500">請只開給財務部負責核銷的人。</p>`
-      : `<p>關閉後，<strong>${esc(u.full_name)}</strong> 將無法再進入財務部管理後台。</p>`,
-    okText: next ? '確認開通' : '確認關閉',
-    danger: !next,
-    onOk: async () => {
-      const { data, error } = await sb.from('rb_profiles').update({ is_admin: next }).eq('id', userId).select().single();
-      if (error) throw error;
-      Object.assign(u, data);
-      renderAdminUsersTable();
-      showToast(`已${next ? '開通' : '關閉'}「${u.full_name}」的管理權限`, 'success');
+async function openForgot() {
+  const email0 = $('#login-email').value.trim();
+  let email = '';
+  const sent = await modal({
+    title: '重設密碼',
+    body: `<p class="text-ink-2">輸入註冊時的信箱，系統會寄 6 位數驗證碼給你（15 分鐘內有效）。</p>
+      <div><label class="label" for="m-reset-email">常用信箱</label>
+      <input class="input" id="m-reset-email" type="email" autocomplete="email" inputmode="email" value="${esc(email0)}"></div>`,
+    submitLabel: '寄驗證碼',
+    onSubmit: async () => {
+      email = $('#m-reset-email').value.trim().toLowerCase();
+      if (!isEmail(email)) { setFieldError($('#m-reset-email'), '請填正確的信箱'); return false; }
+      const r = await api('reset-request', { email }, false);
+      toast(r.message || '驗證碼已寄出');
+      return true;
     },
   });
-}
-
-function openAdminSetPasswordModal(userId) {
-  const u = state.admin.users.find((x) => x.id === userId);
-  if (!u) return;
-  state.pending.setPasswordUserId = userId;
-  $('admin-new-password').value = '';
-  $('admin-set-password-summary').innerHTML = `
-    <div><strong>姓名：</strong>${esc(u.full_name)}</div>
-    <div><strong>部門與職位：</strong>${esc(u.department)}｜${esc(u.position)}</div>
-    <div><strong>常用信箱：</strong>${esc(u.email)}</div>`;
-  openModal('admin-set-password-modal');
-}
-
-async function confirmAdminSetPassword() {
-  const userId = state.pending.setPasswordUserId;
-  if (!userId) return;
-  await withBusy($('admin-set-password-btn'), async () => {
-    const pw = $('admin-new-password').value;
-    if (pw.length < 8) return showToast('臨時密碼至少需要 8 個字元', 'error');
-    try {
-      await callApi('admin-set-password', { userId, newPassword: pw });
-      closeModal('admin-set-password-modal');
-      $('admin-new-password').value = '';
-      state.pending.setPasswordUserId = null;
-      showToast('已設定臨時密碼，請私下告知本人並請對方登入後修改', 'success');
-    } catch (err) {
-      showToast(friendlyError(err), 'error');
-    }
+  if (!sent) return;
+  const done = await modal({
+    title: '設定新密碼',
+    body: `<p class="text-ink-2">驗證碼寄到 <strong class="text-ink">${esc(email)}</strong>；沒收到請看垃圾郵件匣。</p>
+      <div><label class="label" for="m-reset-code">6 位數驗證碼</label>
+      <input class="input tracking-[0.3em]" id="m-reset-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div>
+      <div><label class="label" for="m-reset-pw">新密碼</label>
+      <input class="input" id="m-reset-pw" type="password" autocomplete="new-password" maxlength="72" aria-describedby="m-reset-pw-hint">
+      <p class="hint" id="m-reset-pw-hint">至少 8 個字元。</p></div>
+      <div><label class="label" for="m-reset-pw2">再輸入一次</label>
+      <input class="input" id="m-reset-pw2" type="password" autocomplete="new-password" maxlength="72"></div>`,
+    submitLabel: '更新密碼',
+    onSubmit: async () => {
+      const code = $('#m-reset-code').value.normalize('NFKC').replace(/\s/g, '');
+      const pw = $('#m-reset-pw').value;
+      const errs = [];
+      if (!/^\d{6}$/.test(code)) errs.push([$('#m-reset-code'), '驗證碼是 6 位數字']);
+      if (pw.length < 8 || pw.length > 72) errs.push([$('#m-reset-pw'), '密碼需要 8～72 個字元']);
+      else if (pw !== $('#m-reset-pw2').value) errs.push([$('#m-reset-pw2'), '兩次輸入的密碼不一樣']);
+      if (!showErrors(errs)) return false;
+      await api('reset-confirm', { email, code, newPassword: pw }, false);
+      return true;
+    },
   });
+  if (done) {
+    $('#login-email').value = email;
+    $('#login-password').value = '';
+    $('#login-password').focus();
+    toast('密碼已更新，請用新密碼登入');
+  }
 }
 
-function openAdminDeleteUserModal(userId) {
-  const u = state.admin.users.find((x) => x.id === userId);
-  if (!u || u.id === state.profile?.id) return;
-  state.pending.deleteUserId = userId;
-  $('admin-delete-user-summary').innerHTML = `
-    <div><strong>姓名：</strong>${esc(u.full_name)}</div>
-    <div><strong>部門與職位：</strong>${esc(u.department)}｜${esc(u.position)}</div>
-    <div><strong>常用信箱：</strong>${esc(u.email)}</div>
-    <div><strong>報帳單據：</strong>${state.admin.records.filter((r) => r.submitter_id === u.id).length} 筆會一起刪除</div>`;
-  openModal('admin-delete-user-modal');
-}
-
-async function confirmAdminDeleteUser() {
-  const userId = state.pending.deleteUserId;
-  if (!userId) return;
-  await withBusy($('admin-delete-user-confirm-btn'), async () => {
-    const u = state.admin.users.find((x) => x.id === userId);
-    try {
-      await callApi('admin-delete-user', { userId });
-    } catch (err) {
-      return showToast(friendlyError(err), 'error');
-    }
-    closeModal('admin-delete-user-modal');
-    state.pending.deleteUserId = null;
-    await loadAdminData();
-    showToast(`已永久刪除人員「${u ? u.full_name : ''}」及其所有報帳資料`, 'warning');
+async function openChangePassword() {
+  const ok = await modal({
+    title: '修改密碼',
+    body: `<div><label class="label" for="m-pw">新密碼</label>
+      <input class="input" id="m-pw" type="password" autocomplete="new-password" maxlength="72" aria-describedby="m-pw-hint">
+      <p class="hint" id="m-pw-hint">至少 8 個字元，不要和其他網站相同。</p></div>
+      <div><label class="label" for="m-pw2">再輸入一次</label>
+      <input class="input" id="m-pw2" type="password" autocomplete="new-password" maxlength="72"></div>`,
+    submitLabel: '更新密碼',
+    onSubmit: async () => {
+      const pw = $('#m-pw').value;
+      const errs = [];
+      if (pw.length < 8 || pw.length > 72) errs.push([$('#m-pw'), '密碼需要 8～72 個字元']);
+      else if (pw !== $('#m-pw2').value) errs.push([$('#m-pw2'), '兩次輸入的密碼不一樣']);
+      if (!showErrors(errs)) return false;
+      const { error } = await sb.auth.updateUser({ password: pw });
+      if (error) {
+        if (/different from the old/i.test(error.message)) { setFieldError($('#m-pw'), '新密碼不能和舊密碼一樣'); return false; }
+        throw error;
+      }
+      return true;
+    },
   });
+  if (ok) toast('密碼已更新');
 }
 
-// ==================== 後台：學期設定 ====================
-function loadSettingsToForm() {
-  const s = state.settings;
-  if (!s) return;
-  $('set-semester-name').value = s.semester_name;
-  $('set-start-date').value = s.start_date;
-  $('set-end-date').value = s.end_date;
-  $('set-regular-day').value = String(s.regular_day);
-  $('set-regular-start').value = s.regular_start;
-  $('set-regular-end').value = s.regular_end;
-  $('set-special-day').value = String(s.special_day);
-  $('set-special-start').value = s.special_start;
-  $('set-special-end').value = s.special_end;
+function resetState() {
+  Object.assign(S, { session: null, profile: null, mine: null, budget: null, budgetAt: 0, lastBatch: null, dirty: false, homeTab: 'active' });
+  window.RBAdmin?.reset?.();
+  $$('form').forEach((f) => f.reset());
+  clearErrors();
 }
 
-async function handleSaveSettings(e) {
-  e.preventDefault();
-  const btn = e.submitter || e.target.querySelector('button[type=submit]');
-  await withBusy(btn, async () => {
-    const patch = {
-      semester_name: cleanText($('set-semester-name').value),
-      start_date: $('set-start-date').value,
-      end_date: $('set-end-date').value,
-      regular_day: Number($('set-regular-day').value),
-      regular_start: $('set-regular-start').value,
-      regular_end: $('set-regular-end').value,
-      special_day: Number($('set-special-day').value),
-      special_start: $('set-special-start').value,
-      special_end: $('set-special-end').value,
-    };
-    if (!patch.semester_name || patch.semester_name.length > 50 || hasBadChars(patch.semester_name)) {
-      return showToast('學期名稱格式不正確（1～50 字，不能包含 < 或 >）', 'error');
-    }
-    if (patch.end_date < patch.start_date) return showToast('學期結束日期不能早於開始日期', 'error');
-    if (patch.regular_end <= patch.regular_start || patch.special_end <= patch.special_start) {
-      return showToast('結束時間必須晚於開始時間', 'error');
-    }
-    const { error } = await sb.from('rb_settings').update(patch).eq('id', 1);
-    if (error) return showToast(friendlyError(error), 'error');
-    await loadSettings();
-    renderSettingsText();
-    loadSettingsToForm();
-    showToast('學期區間與報帳時段設定已儲存！前台會立即套用', 'success');
+async function logout(msg) {
+  resetState();
+  try { await sb.auth.signOut(); } catch (_) { /* 離線也照樣清掉本機狀態 */ }
+  authStorage.removeItem(AUTH_KEY);
+  setPublic(false);
+  go('#/');
+  if (msg) toast(msg, 'warn');
+}
+
+/* ---------------- 我的報帳 ---------------- */
+
+const HOME_TABS = [
+  { key: 'active', label: '進行中', match: (r) => ['submitted', 'approved', 'returned'].includes(r.status) },
+  { key: 'done', label: '已完成', match: (r) => r.status === 'done' },
+  { key: 'closed', label: '已取消', match: (r) => ['cancelled', 'void'].includes(r.status) },
+  { key: 'all', label: '全部', match: () => true },
+];
+const canEdit = (r) => r.status === 'returned' || (r.status === 'submitted' && taipeiToday() <= cutoffOf(r.reimbursement_date));
+const canCancel = (r) => ['submitted', 'approved', 'returned'].includes(r.status);
+
+async function renderHome() {
+  showView('home', '我的報帳');
+  const p = S.profile;
+  $('#home-greeting').textContent = `${p.full_name}・${titleOf(p)}`;
+  $('#home-account').textContent = `${p.full_name}（${titleOf(p)}・${ROLE_LABEL[p.role] || p.role}）`;
+  $('#home-account-email').textContent = p.email;
+  if (!S.mine) $('#home-list').innerHTML = loadingHtml;
+  await loadMine(true);
+  drawHome();
+}
+
+function drawHomeNext() {
+  const today = taipeiToday();
+  const mine = S.mine || [];
+  const returned = mine.filter((r) => r.status === 'returned');
+  const upcoming = mine.filter((r) => ['submitted', 'approved'].includes(r.status) && r.reimbursement_date >= today)
+    .sort((a, b) => (a.reimbursement_date + a.arrival_time).localeCompare(b.reimbursement_date + b.arrival_time));
+  const btn = '<a class="btn-primary shrink-0" href="#/new">登記報帳</a>';
+  let html = '';
+  if (returned.length) {
+    html += `<div class="notice-error mb-4"><strong>有 ${returned.length} 筆被退件</strong>，請看下面的退件原因，修改後重新送出。</div>`;
+  }
+  if (upcoming.length) {
+    const first = upcoming[0];
+    const same = upcoming.filter((r) => r.reimbursement_date === first.reimbursement_date);
+    const times = [...new Set(same.map((r) => hhmm(r.arrival_time)))].join('、');
+    const payees = [...new Set(same.map((r) => r.payee))].join('、');
+    html += `<div class="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <p class="text-ink-2">下一次報帳</p>
+        <p class="text-2xl sm:text-3xl font-bold">${fmtDay(first.reimbursement_date)} ${esc(times)}</p>
+        <p class="mt-1">${same.length} 筆・${totalsText(same)}・領錢人 ${esc(payees)}</p>
+      </div>${btn}</div>
+      <details class="mt-4 rounded-xl border border-line bg-canvas px-4 py-3">
+        <summary class="cursor-pointer font-semibold min-h-[32px]">當天要帶的東西</summary>
+        <ul class="mt-2 space-y-1.5">${carryHtml(carryList(same))}</ul>
+      </details>`;
+  } else {
+    const next = slotDays({ special: S.profile.can_special, limit: 12 }).find((o) => o.ok);
+    html += `<div class="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <p class="text-xl font-bold">目前沒有要來報帳的單</p>
+        <p class="text-ink-2 mt-1">${next
+          ? `下一個可以登記的報帳日是 <strong class="text-ink">${fmtDay(next.d)}</strong>，${fmtDay(cutoffOf(next.d))} 23:59 截止登記。`
+          : '本學期已經沒有可以登記的報帳日；有急需請直接聯繫財務部。'}</p>
+      </div>${next ? btn : ''}</div>`;
+  }
+  $('#home-next').innerHTML = html;
+}
+
+function recordCard(r) {
+  const st = STATUS[r.status] || { label: r.status, hint: '' };
+  const actions = [];
+  if (canEdit(r)) actions.push(`<a class="btn-secondary btn-sm" href="#/edit/${encodeURIComponent(r.id)}">${r.status === 'returned' ? '修改後重新送出' : '修改'}</a>`);
+  if (canCancel(r)) actions.push(`<button type="button" class="btn-ghost btn-sm" data-action="cancel-record" data-id="${esc(r.id)}">取消報帳</button>`);
+  let note = '';
+  if (r.status === 'returned' && r.review_note) note = `<div class="notice-error mt-3"><strong>退件原因：</strong>${esc(r.review_note)}</div>`;
+  else if (r.review_note && ['submitted', 'approved', 'done'].includes(r.status)) note = `<div class="notice-info mt-3"><strong>財務部備註：</strong>${esc(r.review_note)}</div>`;
+  if (r.status === 'cancelled') note += `<p class="mt-2 text-base text-ink-2">取消原因：${esc(r.cancel_reason || '—')}</p>`;
+  if (r.status === 'void') note += `<p class="mt-2 text-base text-ink-2">作廢原因：${esc(r.void_reason || '—')}</p>`;
+  const actual = r.actual_amount != null && Number(r.actual_amount) !== Number(r.amount)
+    ? `<p class="text-base text-ink-2">實際 ${money(r.actual_amount)}</p>` : '';
+  return `<article class="card p-4 sm:p-5">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="min-w-0">
+        <p class="text-base text-ink-2">${fmtDay(r.reimbursement_date)} ${hhmm(r.arrival_time)}・${esc(r.id)}</p>
+        <h3 class="text-lg font-bold break-words">${esc(r.account_name)}</h3>
+        <p class="text-base text-ink-2">${esc(kindLabel(r))}・${esc(r.category_code)}・${esc(r.department)}・領錢人 ${esc(r.payee)}</p>
+      </div>
+      <div class="flex w-full sm:w-auto items-center justify-between gap-3 sm:block sm:text-right">
+        <span class="tag-${esc(r.status)}">${esc(st.label)}</span>
+        <div><p class="sm:mt-1 text-xl font-bold tabular-nums">${money(r.amount)}</p>${actual}</div>
+      </div>
+    </div>
+    ${st.hint && ['submitted', 'approved'].includes(r.status) ? `<p class="mt-2 text-base text-ink-2">${esc(st.hint)}</p>` : ''}
+    ${note}
+    ${actions.length ? `<div class="mt-3 flex flex-wrap gap-2">${actions.join('')}</div>` : ''}
+  </article>`;
+}
+
+function drawHome() {
+  drawHomeNext();
+  const mine = S.mine || [];
+  const tabs = HOME_TABS.map((t) => ({ ...t, count: mine.filter(t.match).length }));
+  $('#home-tabs').innerHTML = tabsHtml('home-tab', tabs, S.homeTab, 'home-list');
+  const list = $('#home-list');
+  list.setAttribute('role', 'tabpanel');
+  list.setAttribute('aria-labelledby', `home-tab-${S.homeTab}`);
+  const tab = HOME_TABS.find((t) => t.key === S.homeTab);
+  let rows = mine.filter(tab.match);
+  if (S.homeTab === 'active') {
+    rows = rows.sort((a, b) => (a.status === 'returned' ? 0 : 1) - (b.status === 'returned' ? 0 : 1)
+      || (a.reimbursement_date + a.arrival_time).localeCompare(b.reimbursement_date + b.arrival_time));
+  }
+  list.innerHTML = rows.length ? rows.map(recordCard).join('')
+    : emptyHtml(S.homeTab === 'active' ? '沒有進行中的報帳。' : '這裡還沒有紀錄。');
+}
+
+async function cancelRecord(id) {
+  const r = (S.mine || []).find((x) => x.id === id);
+  if (!r) return;
+  const ok = await modal({
+    title: '取消這筆報帳？',
+    body: `<p><strong>${esc(r.account_name)}</strong>・${money(r.amount)}<br><span class="text-ink-2">${fmtDay(r.reimbursement_date)} ${hhmm(r.arrival_time)}・${esc(r.id)}</span></p>
+      <p class="text-ink-2">取消後不能復原，財務部會收到通知；之後需要再重新登記。</p>
+      <div><label class="label" for="m-cancel-reason">取消原因<span class="optional">選填</span></label>
+      <input class="input" id="m-cancel-reason" maxlength="200" autocomplete="off"></div>`,
+    submitLabel: '取消這筆報帳',
+    submitKind: 'danger',
+    cancelLabel: '先不要',
+    onSubmit: async () => {
+      const reason = clean($('#m-cancel-reason').value);
+      if (/[<>]/.test(reason)) { setFieldError($('#m-cancel-reason'), '不能包含 < 或 >'); return false; }
+      await rpc('rb_cancel_record', { p_id: id, p_reason: reason });
+      return true;
+    },
   });
+  if (!ok) return;
+  kickMail();
+  S.budget = null;
+  toast('已取消，財務部會收到通知');
+  await loadMine(true);
+  drawHome();
 }
 
-function applyNextSemesterPreset() {
-  $('set-semester-name').value = '115學年度第二學期';
-  $('set-start-date').value = '2027-02-22';
-  $('set-end-date').value = '2027-06-18';
-  $('set-regular-day').value = '1';
-  $('set-regular-start').value = '19:00';
-  $('set-regular-end').value = '21:00';
-  $('set-special-day').value = '2';
-  $('set-special-start').value = '19:00';
-  $('set-special-end').value = '21:00';
-  showToast('已帶入 115-2 下學期範例設定，請點擊「儲存學期與報帳時間設定」套用', 'info');
+/* ---------------- 登記／修改報帳 ---------------- */
+
+const F = { editing: null, date: '', time: '', payee: '', department: '', note: '', items: [], seq: 0, days: [] };
+const newItem = (over = {}) => ({ uid: ++F.seq, kind: '', channel: '', bdept: '', budgetId: '', manual: false, code: '', name: '', amount: '', ...over });
+const hasBudget = () => Boolean(S.budget && S.budget.length);
+const isManual = (it) => it.manual || !hasBudget();
+function itemName(it) {
+  const n = clean(it.name);
+  if (n) return n;
+  const b = !isManual(it) ? budgetById(it.budgetId) : null;
+  return b ? b.name : '';
+}
+function remainingFor(b) {
+  let rem = Number(b.remaining) || 0;
+  const r = F.editing;
+  if (r && r.status === 'submitted' && String(r.budget_item_id) === String(b.id)) rem += Number(r.amount) || 0;
+  return rem;
 }
 
-// ==================== 後台：寄信紀錄 ====================
-function renderEmailLogs() {
-  const container = $('email-logs-list');
-  const left = state.admin.emailsLeft;
-  $('email-quota-badge').textContent = left === null || left === undefined
-    ? '● 學生會 Gmail 寄出'
-    : `● 學生會 Gmail 寄出・今天還可寄 ${left} 封`;
-  const logs = state.admin.emails;
-  if (!logs.length) {
-    container.innerHTML = '<div class="bg-white rounded-xl border border-slate-300 p-8 text-center text-slate-400 text-xs">目前尚無系統寄信紀錄</div>';
+async function renderForm(editId) {
+  showView('form', editId ? '修改報帳' : '登記報帳');
+  $('#items').innerHTML = loadingHtml;
+  await Promise.all([ensureBudget(true), loadMine()]);
+  F.editing = null;
+  F.seq = 0;
+  $('#form-notice').innerHTML = '';
+  if (editId) {
+    const r = (S.mine || []).find((x) => x.id === editId);
+    if (!r || !canEdit(r)) {
+      toast(r ? '這筆報帳單目前不能修改' : '找不到這筆報帳單', 'error');
+      location.replace('#/');
+      return;
+    }
+    F.editing = r;
+    const b = budgetById(r.budget_item_id);
+    Object.assign(F, { date: r.reimbursement_date, time: hhmm(r.arrival_time), payee: r.payee, department: r.department, note: '' });
+    F.items = [newItem({
+      kind: r.kind, channel: r.income_channel || '', bdept: b ? b.department : defaultBDept(r.department),
+      budgetId: b ? String(b.id) : '', manual: !b, code: b ? '' : r.category_code,
+      name: b && r.account_name === b.name ? '' : r.account_name, amount: String(r.amount),
+    })];
+    if (r.status === 'returned' && r.review_note) {
+      $('#form-notice').innerHTML = `<div class="notice-error mb-6"><strong>退件原因：</strong>${esc(r.review_note)}</div>`;
+    }
+  } else {
+    Object.assign(F, { date: '', time: '', payee: S.profile.full_name, department: S.profile.department, note: '' });
+    F.items = [newItem({ bdept: defaultBDept(S.profile.department) })];
+  }
+  $('#form-title').textContent = F.editing ? `修改報帳 ${F.editing.id}` : '登記報帳';
+  $('#btn-submit-record').textContent = F.editing ? '儲存並重新送出' : '確認送出';
+  $('#f-note').closest('div').hidden = Boolean(F.editing);
+  $('#f-payee').value = F.payee;
+  $('#f-department').innerHTML = DEPARTMENTS.map((d) => `<option ${d === F.department ? 'selected' : ''}>${esc(d)}</option>`).join('');
+  $('#f-note').value = '';
+  F.days = slotDays({ special: S.profile.can_special, limit: 10 });
+  S.dirty = false;
+  clearErrors($('#form-record'));
+  drawDates();
+  drawTimes();
+  drawItems();
+  drawSummary();
+}
+
+function drawDates() {
+  if (F.date && !F.days.some((o) => o.d === F.date && o.ok)) { F.date = ''; F.time = ''; }
+  const box = $('#date-options');
+  if (!F.days.length) {
+    box.innerHTML = '<p class="notice-warn col-span-full">本學期已經沒有可以登記的報帳日了；有急需請直接聯繫財務部。</p>';
     return;
   }
-  container.innerHTML = logs.map((log, idx) => {
-    const st = EMAIL_STATUS[log.status] || { text: log.status, cls: 'bg-slate-200 text-slate-700' };
-    return `
-      <div class="bg-white rounded-xl border border-slate-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div class="space-y-1 min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="px-2 py-0.5 rounded bg-navy-900 text-slate-100 text-xs font-bold">${esc(EMAIL_TYPE[log.template_key] || log.template_key)}</span>
-            <span class="px-2 py-0.5 rounded text-xs font-bold ${st.cls}">${esc(st.text)}</span>
-            <span class="text-xs font-mono text-slate-500">${esc(formatTs(log.sent_at || log.created_at))}</span>
-          </div>
-          <div class="text-sm font-bold text-navy-900 break-all">${esc(log.subject)}</div>
-          <div class="text-xs text-slate-600">收件信箱：<span class="font-mono font-semibold">${esc(log.to_email)}</span></div>
-          ${log.error ? `<div class="text-xs text-red-800 break-all">原因：${esc(log.error)}</div>` : ''}
-        </div>
-        <button type="button" onclick="previewEmailLog(${idx})"
-          class="shrink-0 px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-200 text-navy-900 text-xs font-bold cursor-pointer">檢視信件內文</button>
-      </div>`;
-  }).join('');
+  box.innerHTML = F.days.map((o) => `<label class="option-card">
+      <input type="radio" class="sr-only" name="f-date" id="f-date-${o.d}" value="${o.d}" ${o.d === F.date ? 'checked' : ''} ${o.ok ? '' : 'disabled'}>
+      <span class="text-lg font-bold">${fmtDay(o.d)}</span>
+      <span class="text-[14px] text-ink-2">${o.type === 'regular' ? '一般報帳' : '例會授權'}・${hhmm(o.win[0])}–${hhmm(o.win[1])}</span>
+      <span class="text-[14px] ${o.ok ? 'text-ink-2' : 'text-red-800 font-semibold'}">${
+        o.paused ? `暫停：${esc(o.paused)}` : o.closed ? '已截止登記' : `${fmtDay(cutoffOf(o.d))} 23:59 截止`}</span>
+    </label>`).join('');
 }
 
-function showEmailModal(log, title) {
-  const st = EMAIL_STATUS[log.status] || { text: log.status };
-  $('modal-email-badge').textContent = EMAIL_TYPE[log.template_key] || '系統寄信';
-  $('modal-email-title').textContent = title;
-  $('modal-email-recipient').textContent = log.to_email;
-  $('modal-email-time').textContent = formatTs(log.sent_at || log.created_at);
-  $('modal-email-status').textContent = st.text + (log.error ? `（${log.error}）` : '');
-  $('modal-email-subject').textContent = log.subject;
-  $('modal-email-body').value = log.body;
-  openModal('email-modal');
+function drawTimes() {
+  const box = $('#time-options');
+  const o = F.days.find((x) => x.d === F.date);
+  if (!o) { box.innerHTML = '<p class="hint mt-0">先選報帳日</p>'; return; }
+  const step = Number(S.settings.slot_minutes) || 15;
+  const times = [];
+  for (let m = toMin(o.win[0]); m <= toMin(o.win[1]); m += step) times.push(fromMin(m));
+  if (F.time && !times.includes(F.time)) F.time = '';
+  box.innerHTML = times.map((t) => `<label class="chip"><input type="radio" class="sr-only" name="f-time" id="f-time-${t.replace(':', '')}" value="${t}" ${
+    t === F.time ? 'checked' : ''}>${t}</label>`).join('');
 }
 
-function previewEmailLog(index) {
-  const log = state.admin.emails[index];
-  if (log) showEmailModal(log, '信件內容檢視');
-}
-
-async function copyEmailBody() {
-  const text = $('modal-email-body').value;
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch (_) {
-    $('modal-email-body').select();
-    document.execCommand('copy');
+function budgetBox(b) {
+  const total = Number(b.budget_amount) || 0;
+  if (b.is_income) {
+    return `<div class="rounded-xl border border-line bg-canvas px-4 py-3 text-base">預估收入 ${money(total)}・已入帳 ${money(b.used)}・登記中 ${money(b.pending)}</div>`;
   }
-  showToast('已複製信件內容至剪貼簿', 'success');
+  const rem = remainingFor(b);
+  const pct = total > 0 ? Math.max(0, Math.min(100, Math.round(((total - rem) / total) * 100))) : 100;
+  return `<div class="rounded-xl border border-line bg-canvas px-4 py-3 text-base space-y-2">
+    <div class="flex flex-wrap justify-between gap-2"><span>預算 ${money(total)}</span><span>剩 <strong class="${rem < 0 ? 'text-red-800' : 'text-ink'}">${money(rem)}</strong></span></div>
+    <div class="progress" role="progressbar" aria-label="預算已用比例" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
+    <p class="text-ink-2">已核銷 ${money(b.used)}・審核中 ${money(b.pending)}</p>
+  </div>`;
 }
 
-function emailResultToast(res) {
-  if (res.skipped) showToast('信件已排入佇列；Gmail 授權完成後會自動寄出', 'warning');
-  else if (res.sent > 0) showToast(`已寄出 ${res.sent} 封信`, 'success');
-  else if (res.failed > 0) showToast('寄送失敗，請到「系統寄信紀錄中心」查看原因', 'error');
-  else showToast('信件已排入佇列，今天的寄信額度可能已用完', 'warning');
+function overWarn(it) {
+  if (isManual(it) || !it.budgetId || it.kind === 'income') return '';
+  const b = budgetById(it.budgetId);
+  const amt = parseAmount(it.amount);
+  if (!b || b.is_income || !amt) return '';
+  const rem = remainingFor(b);
+  if (amt <= rem) return '';
+  return `<p class="notice-warn mt-2">超過剩餘預算 ${money(amt - rem)}，還是可以送出，會計單位會再確認。</p>`;
 }
 
-async function openWeeklyEmailModal(evt) {
-  const btn = evt?.currentTarget || document.activeElement;
-  await withBusy(btn instanceof HTMLButtonElement ? btn : null, async () => {
-    try {
-      const res = await callApi('admin-summary-email');
-      if (res.email) showEmailModal(res.email, `總表彙整信（寄至 ${res.email.to_email}）`);
-      emailResultToast(res);
-      await loadAdminData();
-    } catch (err) {
-      showToast(friendlyError(err), 'error');
-    }
-  });
+function itemHtml(it, i) {
+  const u = it.uid;
+  const p = `it-${u}`;
+  const income = it.kind === 'income';
+  const manual = isManual(it);
+  const b = !manual ? budgetById(it.budgetId) : null;
+  const list = (S.budget || []).filter((x) => x.department === it.bdept && (!it.kind || x.is_income === income));
+  const budgetPick = hasBudget() ? `
+    <div class="grid sm:grid-cols-[220px_1fr] gap-3">
+      <div><label class="label" for="${p}-bdept">預算屬於</label>
+        <select class="input" id="${p}-bdept" data-f="bdept" autocomplete="off">${budgetDepts().map((d) => `<option value="${esc(d)}" ${d === it.bdept ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
+      <div><label class="label" for="${p}-budget">預算科目</label>
+        <select class="input" id="${p}-budget" data-f="budgetId" autocomplete="off">
+          <option value="">請選擇</option>
+          ${list.map((x) => `<option value="${x.id}" ${!manual && String(x.id) === it.budgetId ? 'selected' : ''}>${esc(x.name)}（${esc(x.category_code)}）${x.is_income ? '' : `・剩 ${money(remainingFor(x))}`}</option>`).join('')}
+          <option value="manual" ${it.manual ? 'selected' : ''}>找不到科目？自己輸入類款代碼</option>
+        </select>
+        ${!list.length && it.kind ? `<p class="hint">這個部門沒有${income ? '收入' : '支出'}科目，換一個部門，或選最後一項自己輸入。</p>` : ''}
+      </div>
+    </div>` : '<p class="notice-info">暫時讀不到預算科目，請直接輸入類款代碼和科目名稱。</p>';
+  const nameField = manual ? `
+    <div class="grid sm:grid-cols-[220px_1fr] gap-3">
+      <div><label class="label" for="${p}-code">類款代碼</label>
+        <input class="input" id="${p}-code" data-f="code" value="${esc(it.code)}" placeholder="例如 3-1-2-4" autocomplete="off" maxlength="12" aria-describedby="${p}-code-hint">
+        <p class="hint" id="${p}-code-hint">四格數字用「-」隔開；收入第 2 格是 R。</p></div>
+      <div><label class="label" for="${p}-name">科目名稱</label>
+        <input class="input" id="${p}-name" data-f="name" value="${esc(it.name)}" maxlength="60" autocomplete="off"></div>
+    </div>` : `
+    <div><label class="label" for="${p}-name">用途說明<span class="optional">選填</span></label>
+      <input class="input" id="${p}-name" data-f="name" value="${esc(it.name)}" maxlength="60" autocomplete="off" aria-describedby="${p}-name-hint">
+      <p class="hint" id="${p}-name-hint">不填就用預算科目名稱。餐費請寫出「餐」字，系統會提醒吃的人到場簽名。</p></div>`;
+  return `<fieldset class="rounded-xl border border-line p-4 sm:p-5 space-y-4" data-uid="${u}" id="${p}">
+    <legend class="px-1 text-lg font-bold">${F.editing ? '報帳內容' : `第 ${i + 1} 筆`}</legend>
+    <fieldset id="${p}-kind">
+      <legend class="label">類型</legend>
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">${KINDS.map((k) => `<label class="option-card">
+        <input type="radio" class="sr-only" name="${p}-kind" id="${p}-kind-${k.key}" value="${k.key}" data-f="kind" ${it.kind === k.key ? 'checked' : ''}>
+        <span class="font-bold">${k.label}</span><span class="text-[14px] text-ink-2 leading-snug">${k.desc}</span></label>`).join('')}
+      </div>
+    </fieldset>
+    ${income ? `<fieldset id="${p}-channel"><legend class="label">錢怎麼交回</legend>
+      <div class="flex flex-wrap gap-2">
+        <label class="chip"><input type="radio" class="sr-only" name="${p}-channel" id="${p}-channel-cash" value="cash" data-f="channel" ${it.channel === 'cash' ? 'checked' : ''}>現金</label>
+        <label class="chip"><input type="radio" class="sr-only" name="${p}-channel" id="${p}-channel-transfer" value="transfer" data-f="channel" ${it.channel === 'transfer' ? 'checked' : ''}>匯款</label>
+      </div></fieldset>` : ''}
+    ${budgetPick}
+    ${b ? budgetBox(b) : ''}
+    ${nameField}
+    <div class="max-w-xs" data-wrap>
+      <label class="label" for="${p}-amount">金額（元）</label>
+      <div class="relative"><span class="absolute left-4 top-1/2 -translate-y-1/2 text-ink-2" aria-hidden="true">NT$</span>
+        <input class="input pl-14 tabular-nums" id="${p}-amount" data-f="amount" value="${esc(it.amount)}" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="${p}-amount-warn"></div>
+      <div id="${p}-amount-warn" aria-live="polite">${overWarn(it)}</div>
+    </div>
+    ${F.items.length > 1 ? `<div class="flex justify-end"><button type="button" class="btn-ghost btn-sm text-red-800" data-action="remove-item" data-uid="${u}">刪除第 ${i + 1} 筆</button></div>` : ''}
+  </fieldset>`;
 }
 
-async function sendTestRealEmail() {
-  const btn = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
-  await withBusy(btn, async () => {
-    try {
-      const res = await callApi('admin-test-email');
-      emailResultToast(res);
-      await loadAdminData();
-    } catch (err) {
-      showToast(friendlyError(err), 'error');
-    }
-  });
+function drawItems() {
+  const activeId = document.activeElement?.id;
+  $('#items').innerHTML = F.items.map(itemHtml).join('');
+  $('#btn-add-item').hidden = Boolean(F.editing) || F.items.length >= 10;
+  $('#items-hint').textContent = F.editing ? '' : `一次最多 10 筆，目前 ${F.items.length} 筆`;
+  if (activeId) document.getElementById(activeId)?.focus({ preventScroll: true });
 }
 
-async function retryFailedEmails() {
-  const ids = state.admin.emails.filter((m) => m.status === 'failed' && m.template_key !== 'password_reset').map((m) => m.id);
-  if (!ids.length) return showToast('目前沒有寄送失敗的信', 'info');
-  const btn = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
-  await withBusy(btn, async () => {
-    const { data, error } = await sb.rpc('rb_admin_retry_emails', { p_ids: ids });
-    if (error) return showToast(friendlyError(error), 'error');
-    try { emailResultToast(await callApi('kick')); } catch (_) { showToast(`已重新排入 ${data} 封信`, 'info'); }
-    await loadAdminData();
-  });
+function drawSummary() {
+  const items = F.items.map((it) => ({ kind: it.kind, name: itemName(it), amount: parseAmount(it.amount) }));
+  const n = items.length;
+  $('#form-total').textContent = `共 ${n} 筆・${totalsText(items)}`;
+  $('#form-summary').innerHTML = `<dl class="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5">
+      <dt class="text-ink-2">時間</dt><dd>${F.date ? `${fmtDay(F.date)} ${F.time || '<span class="text-red-800">還沒選時間</span>'}` : '<span class="text-red-800">還沒選報帳日</span>'}</dd>
+      <dt class="text-ink-2">領錢人</dt><dd>${esc(clean(F.payee)) || '—'}</dd>
+      <dt class="text-ink-2">部門別</dt><dd>${esc(F.department)}</dd>
+    </dl>
+    <ul class="mt-3 divide-y divide-line border-y border-line">${items.map((x, i) => `<li class="flex justify-between gap-3 py-2.5">
+      <span>${i + 1}. ${esc(KIND_NAME[x.kind] || '未選類型')}・${esc(x.name || '未選科目')}</span>
+      <span class="tabular-nums font-semibold whitespace-nowrap">${x.amount ? money(x.amount) : '—'}</span></li>`).join('')}</ul>`;
+  $('#form-carry').innerHTML = carryHtml(carryList(items));
 }
 
-// ==================== 後台：匯出 CSV ====================
-function csvCell(v) {
-  let s = String(v ?? '');
-  // 避免 Excel 把開頭是 = + - @ 的內容當成公式執行
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return `"${s.replace(/"/g, '""')}"`;
-}
-
-function exportRecordsToCSV() {
-  const headers = ['單號', '報帳日期', '到達時間', '填報人', '職位', '常用信箱', '實際領錢人', '部門別', '類款科目', '科目名稱', '收支', '報帳方式', '報帳金額', '實際金額', '是否報帳完成', '單據狀態', '取消原因', '送出時間'];
-  const rows = filteredAdminRecords().map((r) => [
-    r.id, r.reimbursement_date, hhmm(r.arrival_time), r.submitter_name, r.submitter_position, r.submitter_email,
-    r.payee, r.department, r.category_code, r.account_name, r.flow_type, r.method, r.amount,
-    r.actual_amount ?? '', r.is_completed ? '是' : '否', r.is_cancelled ? '已取消（無效）' : '有效',
-    r.cancel_reason || '', formatTs(r.created_at),
-  ]);
-  const csv = '﻿' + [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `政大學生會報帳核銷總表_${formatDateYMD(new Date())}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-  showToast(`已匯出 ${rows.length} 筆（依目前篩選條件）`, 'success');
-}
-
-// ==================== 啟動 ====================
-async function boot() {
-  fillDepartmentSelect($('reg-department'), { placeholder: '請選擇部門 / 單位' });
-  fillDepartmentSelect($('f-department'));
-  fillDepartmentSelect($('filter-dept'), { allLabel: '所有部門' });
-  $('f-department').addEventListener('change', (e) => { e.target.dataset.touched = '1'; });
-
-  updateClockUI();
-  setInterval(updateClockUI, 1000);
-
-  // 先把畫面框架切好；有登入紀錄的人在資料載入完之前不顯示登入表單，避免畫面閃一下
-  const initialMode = location.hash === '#admin' ? 'admin' : 'user';
-  const { data: sess } = await sb.auth.getSession().catch(() => ({ data: null }));
-  if (sess && sess.session) {
-    $('auth-section').classList.add('hidden');
-    $('admin-auth-section').classList.add('hidden');
-    $('user-portal-container').classList.toggle('hidden', initialMode === 'admin');
-    $('admin-portal-container').classList.toggle('hidden', initialMode !== 'admin');
+function onFormChange(e) {
+  const t = e.target;
+  if (t.name === 'f-date') { F.date = t.value; drawTimes(); }
+  else if (t.name === 'f-time') { F.time = t.value; }
+  else if (t.id === 'f-department') {
+    const old = defaultBDept(F.department);
+    F.department = t.value;
+    F.items.forEach((it) => { if (!it.budgetId && !it.manual && it.bdept === old) it.bdept = defaultBDept(F.department); });
+    drawItems();
   } else {
-    await switchPortalMode(initialMode);
+    const box = t.closest('[data-uid]');
+    const it = box && F.items.find((x) => x.uid === Number(box.dataset.uid));
+    const f = t.dataset.f;
+    if (!it || !f) return;
+    if (f === 'kind') {
+      it.kind = t.value;
+      if (it.kind !== 'income') it.channel = '';
+      const b = budgetById(it.budgetId);
+      if (b && b.is_income !== (it.kind === 'income')) it.budgetId = '';
+      drawItems();
+    } else if (f === 'channel') {
+      it.channel = t.value;
+    } else if (f === 'bdept') {
+      it.bdept = t.value;
+      it.budgetId = '';
+      drawItems();
+    } else if (f === 'budgetId') {
+      if (t.value === 'manual') { it.manual = true; it.budgetId = ''; }
+      else {
+        it.manual = false;
+        it.budgetId = t.value;
+        const b = budgetById(t.value);
+        if (b?.is_income && it.kind !== 'income') it.kind = 'income';
+      }
+      drawItems();
+    }
   }
+  S.dirty = true;
+  drawSummary();
+}
 
-  try {
-    await loadSettings();
-    renderSettingsText();
-    await loadProfile();
-    setConnection(true, '雲端資料庫已連線');
-  } catch (err) {
-    setConnection(false, '連線失敗，點擊重試');
-    showToast(friendlyError(err), 'error');
+function onFormInput(e) {
+  const t = e.target;
+  if (t.id === 'f-payee') F.payee = t.value;
+  else if (t.id === 'f-note') F.note = t.value;
+  else {
+    const box = t.closest('[data-uid]');
+    const f = t.dataset.f;
+    if (!box || !['code', 'name', 'amount'].includes(f)) return;
+    const it = F.items.find((x) => x.uid === Number(box.dataset.uid));
+    it[f] = t.value;
+    if (f === 'amount') $(`#it-${it.uid}-amount-warn`).innerHTML = overWarn(it);
   }
-  await switchPortalMode(initialMode);
+  S.dirty = true;
+  drawSummary();
+}
 
-  sb.auth.onAuthStateChange((event) => {
+function validateForm() {
+  const form = $('#form-record');
+  clearErrors(form);
+  const errs = [];
+  if (!F.date) errs.push([$('#date-options').closest('fieldset'), '請選擇報帳日', $('#date-options input:not(:disabled)')]);
+  else if (!F.time) errs.push([$('#time-options').closest('fieldset'), '請選擇大約幾點到', $('#time-options input')]);
+  const payee = clean(F.payee);
+  if (!payee || payee.length > 30 || /[<>]/.test(payee)) errs.push([$('#f-payee'), '請填實際領錢人姓名（1～30 字，不能包含 < 或 >）']);
+  if (!DEPARTMENTS.includes(F.department)) errs.push([$('#f-department'), '請選擇部門別']);
+  for (const it of F.items) {
+    const p = `#it-${it.uid}`;
+    if (!it.kind) errs.push([$(`${p}-kind`), '請選擇類型', $(`${p}-kind input`)]);
+    else if (it.kind === 'income' && !it.channel) errs.push([$(`${p}-channel`), '請選擇現金或匯款', $(`${p}-channel input`)]);
+    if (isManual(it)) {
+      if (!/^\d{1,2}-(\d{1,2}|R)-\d{1,2}-\d{1,2}$/.test(normCode(it.code))) errs.push([$(`${p}-code`), '類款代碼格式不正確，例如 3-1-2-4']);
+      if (!clean(it.name)) errs.push([$(`${p}-name`), '請填科目名稱']);
+    } else if (!it.budgetId) {
+      errs.push([$(`${p}-budget`), '請選擇預算科目；找不到可以選最後一項自己輸入']);
+    }
+    if (clean(it.name).length > 60 || /[<>]/.test(it.name)) errs.push([$(`${p}-name`), '最多 60 字，不能包含 < 或 >']);
+    if (!parseAmount(it.amount)) errs.push([$(`${p}-amount`), '請填 1～10,000,000 的整數金額']);
+  }
+  if (/[<>]/.test(F.note)) errs.push([$('#f-note'), '備註不能包含 < 或 >']);
+  if (!showErrors(errs)) {
+    toast(errs.length === 1 ? errs[0][1] : `有 ${errs.length} 個地方要修正`, 'error');
+    return false;
+  }
+  return true;
+}
+
+function toPayload(it) {
+  const manual = isManual(it);
+  return {
+    kind: it.kind,
+    income_channel: it.kind === 'income' ? it.channel : null,
+    budget_item_id: manual ? null : Number(it.budgetId),
+    category_code: manual ? normCode(it.code) : '',
+    account_name: clean(it.name),
+    amount: String(parseAmount(it.amount)),
+  };
+}
+
+async function onSubmitRecord(e) {
+  e.preventDefault();
+  if (!validateForm()) return;
+  await withBusy($('#btn-submit-record'), async () => {
+    try {
+      if (F.editing) {
+        await rpc('rb_update_record', {
+          p_id: F.editing.id, p_date: F.date, p_time: F.time, p_payee: clean(F.payee), p_department: F.department, p_item: toPayload(F.items[0]),
+        });
+        S.dirty = false;
+        S.budget = null;
+        toast('已儲存修改，等會計單位重新審核');
+        go('#/');
+      } else {
+        const rows = await rpc('rb_submit_records', {
+          p_date: F.date, p_time: F.time, p_payee: clean(F.payee), p_department: F.department,
+          p_items: F.items.map(toPayload), p_note: clean(F.note) || null,
+        });
+        S.dirty = false;
+        S.budget = null;
+        S.lastBatch = rows || [];
+        kickMail();
+        go('#/done');
+      }
+    } catch (err) {
+      toast(errText(err), 'error');
+    }
+  });
+}
+
+function calendarUrl(rows) {
+  const r = rows[0];
+  const d = r.reimbursement_date.replace(/-/g, '');
+  const t1 = `${hhmm(r.arrival_time).replace(':', '')}00`;
+  const t2 = `${fromMin(Math.min(toMin(r.arrival_time) + 30, 23 * 60 + 59)).replace(':', '')}00`;
+  const details = `單號：${rows.map((x) => x.id).join('、')}\n${totalsText(rows)}\n領錢人：${r.payee}\n\n當天要帶：\n${
+    carryList(rows).map((x) => `□ ${x}`).join('\n')}\n\n${location.origin}${location.pathname}`;
+  const qs = new URLSearchParams({
+    action: 'TEMPLATE', text: `學生會報帳（${rows.length} 筆）`, dates: `${d}T${t1}/${d}T${t2}`, ctz: 'Asia/Taipei', details, location: '政大學生會會辦',
+  });
+  return `https://calendar.google.com/calendar/render?${qs}`;
+}
+
+function renderSuccess() {
+  const rows = S.lastBatch;
+  if (!rows || !rows.length) { location.replace('#/'); return; }
+  showView('success', '已登記報帳');
+  const r = rows[0];
+  $('#success-title').textContent = `已登記 ${rows.length} 筆報帳`;
+  $('#success-sub').textContent = `${fmtDay(r.reimbursement_date)} ${hhmm(r.arrival_time)} 到會辦，領錢人 ${r.payee} 本人到場簽名。確認信會寄到 ${S.profile.email}。`;
+  $('#success-list').innerHTML = `<ul class="divide-y divide-line border-y border-line">${rows.map((x) => `<li class="flex justify-between gap-3 py-2.5">
+      <span><span class="block font-semibold">${esc(x.account_name)}</span><span class="text-base text-ink-2">${esc(x.id)}・${esc(kindLabel(x))}・${esc(x.category_code)}</span></span>
+      <span class="font-semibold tabular-nums whitespace-nowrap">${money(x.amount)}</span></li>`).join('')}</ul>
+    <p class="text-right mt-2 font-bold">${totalsText(rows)}</p>`;
+  $('#success-carry').innerHTML = carryHtml(carryList(rows));
+  $('#success-calendar').href = calendarUrl(rows);
+}
+
+/* ---------------- 事件 ---------------- */
+
+const ACTIONS = {
+  'show-register': () => { renderAuth('register'); $('#reg-department').focus(); },
+  'show-login': () => { renderAuth('login'); $('#login-email').focus(); },
+  'open-forgot': () => openForgot(),
+  'refresh-profile': async (el) => {
+    await withBusy(el, async () => {
+      try { await loadProfile(); } catch (e) { toast(errText(e), 'error'); }
+      if (S.profile?.status === 'pending') toast('還在等財務部核准', 'warn');
+      route();
+    });
+  },
+  logout: () => logout(),
+  'open-change-password': () => openChangePassword(),
+  'cancel-record': (el) => cancelRecord(el.dataset.id),
+  'add-item': () => {
+    if (F.items.length >= 10) return;
+    const last = F.items[F.items.length - 1];
+    F.items.push(newItem({ kind: last?.kind || '', channel: last?.channel || '', bdept: last?.bdept || defaultBDept(F.department) }));
+    drawItems();
+    drawSummary();
+    const it = F.items[F.items.length - 1];
+    $(`#it-${it.uid}`).scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    ($(`#it-${it.uid} input:checked`) || $(`#it-${it.uid} input`))?.focus({ preventScroll: true });
+  },
+  'remove-item': (el) => {
+    const uid = Number(el.dataset.uid);
+    const idx = F.items.findIndex((x) => x.uid === uid);
+    F.items = F.items.filter((x) => x.uid !== uid);
+    drawItems();
+    drawSummary();
+    const next = F.items[Math.max(0, idx - 1)];
+    if (next) $(`#it-${next.uid} legend`)?.closest('fieldset')?.querySelector('input')?.focus();
+    toast('已刪除一筆');
+  },
+  'close-dialog': (el) => el.closest('dialog')?.close(),
+};
+
+function bindStatic() {
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const fn = ACTIONS[el.dataset.action] || window.RBAdmin?.actions?.[el.dataset.action];
+    if (!fn) return;
+    e.preventDefault();
+    fn(el, e);
+  });
+  for (const d of $$('dialog')) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  $('#form-login').addEventListener('submit', onLogin);
+  $('#form-register').addEventListener('submit', onRegister);
+  $('#reg-department').addEventListener('change', drawPositions);
+  $('#form-record').addEventListener('submit', onSubmitRecord);
+  $('#form-record').addEventListener('change', onFormChange);
+  $('#form-record').addEventListener('input', onFormInput);
+  bindTabs($('#home-tabs'), (key) => { S.homeTab = key; drawHome(); });
+  window.addEventListener('hashchange', route);
+  window.addEventListener('beforeunload', (e) => {
+    if (S.dirty && !$('#view-form').hidden) { e.preventDefault(); e.returnValue = ''; }
+  });
+  for (const ev of ['pointerdown', 'keydown', 'scroll', 'touchstart']) {
+    window.addEventListener(ev, () => { S.lastActive = Date.now(); }, { passive: true });
+  }
+  const idleCheck = () => {
+    if (S.profile && ['admin', 'finance', 'accountant'].includes(S.profile.role) && Date.now() - S.lastActive > IDLE_LIMIT_MS) {
+      logout('後台閒置超過 30 分鐘，已自動登出');
+    }
+  };
+  setInterval(idleCheck, 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) idleCheck(); });
+}
+
+async function boot() {
+  bindStatic();
+  const pub = loadPublic();
+  const { data } = await sb.auth.getSession();
+  S.session = data?.session || null;
+  await pub;
+  if (S.session) {
+    try { await loadProfile(); } catch (e) { toast(errText(e), 'error'); }
+  }
+  sb.auth.onAuthStateChange((event, session) => {
+    if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') S.session = session;
     if (event === 'SIGNED_OUT') {
-      setTimeout(async () => {
-        if (!state.profile) return;
-        state.profile = null;
-        await switchPortalMode(state.portal);
+      setTimeout(() => {
+        if (S.session) { resetState(); go('#/'); toast('登入已失效，請重新登入', 'warn'); }
       }, 0);
     }
   });
-
-  // 每 30 秒自動更新（分頁在背景、或正在輸入實際金額時不更新）
-  setInterval(() => {
-    if (document.visibilityState !== 'visible' || !state.profile) return;
-    const active = document.activeElement;
-    if (active && active.closest && active.closest('#admin-records-tbody, form, [role="dialog"]')) return;
-    if (state.portal === 'admin' && state.profile.is_admin) loadAdminData();
-    else if (state.portal === 'user') loadMyRecords();
-  }, 30000);
-  setInterval(() => {
-    if (document.visibilityState === 'visible') loadSettings().then(renderSettingsText).catch(() => {});
-  }, 5 * 60 * 1000);
+  await route();
 }
 
-boot();
+window.RB = {
+  S, F, sb, api, rpc, q, $, $$, esc, money, clean, normCode, isEmail, hhmm, parseAmount, taipeiToday, addDays, dow, cutoffOf,
+  fmtDay, fmtTime, toMin, fromMin, kindLabel, titleOf, totalsText, loadingHtml, emptyHtml, validPositions,
+  errText, toast, setFieldError, clearErrors, formAlert, showErrors, withBusy, modal, openSheet, tabsHtml, bindTabs,
+  perm, isStaff, isAdmin, showView, go, route, ensureBudget, budgetById, budgetDepts, defaultBDept, slotDays, carryList, carryHtml,
+  kickMail, loadPublic, setOnline, reducedMotion,
+  DEPARTMENTS, WEEK, KINDS, KIND_NAME, STATUS, ROLE_LABEL, FINANCE_MAIL,
+};
+
+window.addEventListener('DOMContentLoaded', boot);

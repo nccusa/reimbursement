@@ -1,11 +1,12 @@
 // 政大學生會財務部報帳系統：後端 API
-// - 註冊、忘記密碼、管理員操作（刪除人員、重設密碼）
+// - 註冊（待財務部核准）、忘記密碼、管理員操作（核准／停用帳號、換屆、重設密碼）
 // - 寄信：和聖誕露天電影院同一套做法——信件放進佇列，透過學生會 Gmail（Gmail API，只有寄信權限）寄出；
 //   pg_cron 每 5 分鐘帶 Vault 裡的排程密碼呼叫一次（action: "cron"），送出／取消後前端也會請它立刻寄。
 // - 所有金鑰都放在 Supabase 的 Edge Function Secrets，不寫進程式碼（這份程式碼在公開的 GitHub repo）。
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
+const SITE_URL = "https://nccusa.github.io/reimbursement/";
 const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
   auth: { persistSession: false, autoRefreshToken: false },
 });
@@ -37,6 +38,13 @@ const LIMITS: Record<string, { perHour: number }> = {
   "reset-request": { perHour: 20 },
   "reset-confirm": { perHour: 30 },
 };
+
+const STATUS_LABEL: Record<string, string> = {
+  submitted: "待審核", approved: "待撥款", returned: "退件待修改", done: "已完成", cancelled: "已取消", void: "已作廢",
+};
+const KIND_LABEL = (k: string, ch: string | null) =>
+  k === "advance" ? "預先支用" : k === "reimburse" ? "事後報帳" : k === "transfer" ? "匯款申請"
+  : `報收入（${ch === "transfer" ? "匯款" : "現金"}）`;
 
 function validPositions(dept: string): string[] {
   if (dept === "會長") return ["會長"];
@@ -138,8 +146,12 @@ async function getCaller(req: Request) {
 
 async function requireAdmin(req: Request) {
   const caller = await getCaller(req);
-  if (!caller.is_admin) throw new AppError("需要財務部管理權限", 403);
+  if (caller.role !== "admin" || caller.status !== "active") throw new AppError("需要財務部管理員權限", 403);
   return caller;
+}
+
+function canMail(p: { role: string; status: string }) {
+  return p.status === "active" && ["admin", "finance", "accountant"].includes(p.role);
 }
 
 async function audit(actor: string | null, action: string, entity: string, entityId: string | null, detail: unknown) {
@@ -270,6 +282,7 @@ async function register(req: Request, body: Record<string, unknown>) {
   const position = clean(body.position, 20);
   if (!DEPARTMENTS.includes(department)) throw new AppError("請選擇部門");
   if (!validPositions(department).includes(position)) throw new AppError("請選擇正確的職位");
+  if (body.consent !== true) throw new AppError("請先閱讀並同意個人資料蒐集告知");
 
   const { data: created, error } = await db.auth.admin.createUser({
     email,
@@ -293,6 +306,9 @@ async function register(req: Request, body: Record<string, unknown>) {
     department,
     position,
     can_special: position === "部長",
+    status: "pending",
+    role: "member",
+    consent_at: new Date().toISOString(),
   });
   if (pErr) {
     await db.auth.admin.deleteUser(created.user.id);
@@ -310,7 +326,8 @@ async function kick(req: Request) {
 }
 
 async function adminTest(req: Request) {
-  const caller = await requireAdmin(req);
+  const caller = await getCaller(req);
+  if (!canMail(caller)) throw new AppError("需要財務部權限", 403);
   const to = await financeEmail();
   const { data: id } = await db.rpc("rb_enqueue_email", {
     p_key: "test", p_to: to, p_vars: { "時間": taipeiNow() }, p_record_id: null, p_priority: 1,
@@ -321,13 +338,14 @@ async function adminTest(req: Request) {
 }
 
 async function adminSummary(req: Request) {
-  const caller = await requireAdmin(req);
+  const caller = await getCaller(req);
+  if (!canMail(caller)) throw new AppError("需要財務部權限", 403);
   const ts = taipeiNow();
   const { data: settings } = await db.from("rb_settings").select("semester_name, finance_email").eq("id", 1).single();
-  const { data: recs } = await db.from("rb_records").select("*").eq("is_cancelled", false)
+  const { data: recs } = await db.from("rb_records").select("*").in("status", ["submitted", "approved", "returned", "done"])
     .order("reimbursement_date", { ascending: true }).order("arrival_time", { ascending: true }).limit(2000);
   const lines = (recs ?? []).map((r, i) =>
-    `${i + 1}. [${r.reimbursement_date} ${hhmm(r.arrival_time)}] ${r.department}｜${r.submitter_name}（領錢人：${r.payee}）｜類款：${r.category_code}｜${r.account_name}｜${r.flow_type}（${r.method}）｜申請：NT$${r.amount}｜實際：${r.actual_amount !== null ? "NT$" + r.actual_amount : "未填"}｜狀態：${r.is_completed ? "已完成" : "未完成"}`
+    `${i + 1}. [${r.reimbursement_date} ${hhmm(r.arrival_time)}] ${r.department}｜${r.submitter_name}（領錢人：${r.payee}）｜類款：${r.category_code}｜${r.account_name}｜${KIND_LABEL(r.kind, r.income_channel)}｜申請：NT$${r.amount}｜實際：${r.actual_amount !== null ? "NT$" + r.actual_amount : "未填"}｜狀態：${STATUS_LABEL[r.status] ?? r.status}`
   );
   const vars = {
     "學期": settings?.semester_name ?? "",
@@ -349,7 +367,7 @@ async function resetRequest(req: Request, body: Record<string, unknown>) {
   const email = cleanEmail(body.email);
   const generic = { ok: true, message: "若此信箱已註冊，驗證碼已寄出，請到信箱查收（15 分鐘內有效）。" };
   const { data: prof } = await db.from("rb_profiles").select("*").eq("email", email).maybeSingle();
-  if (!prof) return generic;
+  if (!prof || prof.status === "disabled") return generic;
 
   const { data: existing } = await db.from("rb_reset_codes").select("last_sent_at").eq("user_id", prof.id).maybeSingle();
   if (existing && Date.now() - new Date(existing.last_sent_at).getTime() < 60 * 1000) {
@@ -420,19 +438,75 @@ async function resetConfirm(req: Request, body: Record<string, unknown>) {
   return { ok: true };
 }
 
-async function adminDeleteUser(req: Request, body: Record<string, unknown>) {
+const BAN_FOREVER = "876000h";
+
+async function adminUserStatus(req: Request, body: Record<string, unknown>) {
   const caller = await requireAdmin(req);
   const userId = clean(body.userId, 40);
-  if (userId === caller.id) throw new AppError("不能刪除自己的帳號");
-  // 只刪報帳系統的人員（這個 Supabase 專案也放其他系統）
+  const action = clean(body.op, 20);
+  const reason = clean(body.reason, 200);
+  if (/[<>]/.test(reason)) throw new AppError("原因不能包含 < 或 >");
+  if (userId === caller.id) throw new AppError("不能變更自己的帳號狀態");
   const { data: target } = await db.from("rb_profiles").select("*").eq("id", userId).maybeSingle();
   if (!target) throw new AppError("找不到這位人員", 404);
-  const { error } = await db.auth.admin.deleteUser(userId);
-  if (error) throw new AppError("刪除失敗，請稍後再試", 500);
-  await audit(caller.id, "user_delete", "rb_profiles", userId, {
-    name: target.full_name, email: target.email, department: target.department, position: target.position,
+
+  if (action === "approve") {
+    if (target.status !== "pending") throw new AppError("只有審核中的帳號可以核准");
+    const { error } = await db.from("rb_profiles").update({
+      status: "active", approved_by: caller.id, approved_at: new Date().toISOString(),
+    }).eq("id", userId);
+    if (error) throw new AppError(error.message.includes("名額") ? error.message : "核准失敗，請稍後再試");
+    await db.rpc("rb_enqueue_email", {
+      p_key: "account_approved", p_to: target.email,
+      p_vars: { "姓名": target.full_name, "部門": target.department, "職位": target.position, "網址": SITE_URL },
+      p_record_id: null, p_priority: 2,
+    });
+    await flushQueue(5);
+  } else if (action === "disable") {
+    if (target.status === "disabled") throw new AppError("這個帳號已經停用");
+    await db.from("rb_profiles").update({
+      status: "disabled", disabled_at: new Date().toISOString(), disabled_reason: reason || null,
+    }).eq("id", userId);
+    await db.auth.admin.updateUserById(userId, { ban_duration: BAN_FOREVER });
+  } else if (action === "enable") {
+    if (target.status !== "disabled") throw new AppError("只有停用中的帳號可以重新啟用");
+    const { error } = await db.from("rb_profiles").update({
+      status: "active", disabled_at: null, disabled_reason: null, approved_by: caller.id, approved_at: new Date().toISOString(),
+    }).eq("id", userId);
+    if (error) throw new AppError(error.message.includes("名額") ? error.message + "；請先停用目前的人，或改他的職位" : "啟用失敗，請稍後再試");
+    await db.auth.admin.updateUserById(userId, { ban_duration: "none" });
+  } else if (action === "reject") {
+    if (target.status !== "pending") throw new AppError("只有審核中的帳號可以拒絕");
+    const { count } = await db.from("rb_records").select("id", { count: "exact", head: true }).eq("submitter_id", userId);
+    if ((count ?? 0) > 0) throw new AppError("這個帳號已經有報帳紀錄，請改用「停用」");
+    const { error } = await db.auth.admin.deleteUser(userId);
+    if (error) throw new AppError("拒絕失敗，請稍後再試", 500);
+  } else {
+    throw new AppError("未知的操作");
+  }
+  await audit(caller.id, `user_${action}`, "rb_profiles", userId, {
+    name: target.full_name, email: target.email, department: target.department, position: target.position, reason: reason || null,
   });
   return { ok: true };
+}
+
+// 換屆：停用所有帳號（保留自己，可選擇保留其他財務部／會計單位帳號），報帳紀錄全部保留
+async function adminTermReset(req: Request, body: Record<string, unknown>) {
+  const caller = await requireAdmin(req);
+  if (clean(body.confirm, 10) !== "換屆") throw new AppError("請輸入「換屆」確認");
+  const keepStaff = body.keepStaff === true;
+  let q = db.from("rb_profiles").select("id, role").neq("id", caller.id).neq("status", "disabled");
+  if (keepStaff) q = q.eq("role", "member");
+  const { data: list } = await q;
+  const now = new Date().toISOString();
+  let n = 0;
+  for (const p of list ?? []) {
+    await db.from("rb_profiles").update({ status: "disabled", disabled_at: now, disabled_reason: "換屆停用" }).eq("id", p.id);
+    await db.auth.admin.updateUserById(p.id, { ban_duration: BAN_FOREVER });
+    n++;
+  }
+  await audit(caller.id, "term_reset", "rb_profiles", null, { disabled: n, keepStaff });
+  return { ok: true, disabled: n };
 }
 
 async function adminSetPassword(req: Request, body: Record<string, unknown>) {
@@ -467,7 +541,8 @@ Deno.serve(async (req: Request) => {
       case "admin-summary-email": return json(await adminSummary(req));
       case "reset-request": return json(await resetRequest(req, body));
       case "reset-confirm": return json(await resetConfirm(req, body));
-      case "admin-delete-user": return json(await adminDeleteUser(req, body));
+      case "admin-user-status": return json(await adminUserStatus(req, body));
+      case "admin-term-reset": return json(await adminTermReset(req, body));
       case "admin-set-password": return json(await adminSetPassword(req, body));
       case "cron": return json(await cron(req));
       default: return json({ error: "未知的操作" }, 400);
