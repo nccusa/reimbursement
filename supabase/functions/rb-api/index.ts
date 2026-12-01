@@ -724,6 +724,22 @@ async function adminDiscordMatch(req: Request, body: Record<string, unknown>) {
   return { ok: true, members: members.length, matched, missing, ambiguous };
 }
 
+// 測試訊息：確認 Webhook 發得出去（不 @ 任何人）。管理員或排程密碼才能呼叫
+async function discordTest(req: Request) {
+  const given = req.headers.get("x-cron-secret") ?? "";
+  let ok = false;
+  if (given) ok = (await db.rpc("rb_cron_ok", { p_secret: given })).data === true;
+  if (!ok) await requireAdmin(req);
+  if (!discordReady()) throw new AppError("還沒設定 DC Webhook", 400);
+  const ids = await postWebhook([
+    "**財務部報帳提醒｜測試訊息**",
+    "這是報帳系統的測試訊息，確認可以發到這個頻道。",
+    "之後每個報帳日的前一天晚上 8 點，會在這裡提醒有登記報帳的人：幾點到、幾筆、要帶什麼。",
+  ].join("\n"), []);
+  await audit(null, "discord_test", "rb_discord_sent", null, { messages: ids.length });
+  return { ok: true, sent: ids.length };
+}
+
 async function cron(req: Request) {
   const given = req.headers.get("x-cron-secret") ?? "";
   if (!given) throw new AppError("forbidden", 403);
@@ -751,6 +767,7 @@ Deno.serve(async (req: Request) => {
       case "discord-remind": return json(await discordRemind(req));
       case "admin-discord-preview": return json(await adminDiscordPreview(req));
       case "admin-discord-match": return json(await adminDiscordMatch(req, body));
+      case "discord-test": return json(await discordTest(req));
       default: return json({ error: "未知的操作" }, 400);
     }
   } catch (e) {
