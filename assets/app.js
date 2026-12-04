@@ -35,7 +35,7 @@ const ROLE_PERMS = {
   finance: ['view', 'pay', 'onsite', 'export', 'mail'],
   accountant: ['view', 'review', 'onsite', 'export', 'mail', 'budget'],
 };
-const SINGLE_SEAT = ['會長', '部長', '次長', '主委', '副主委', '議長', '副議長', '主席', '副主席'];
+const SINGLE_SEAT = ['會長', '部長', '主委', '副主委', '議長', '副議長', '主席', '副主席'];
 
 /* ---------------- 小工具 ---------------- */
 
@@ -116,6 +116,7 @@ function validPositions(dept) {
 }
 function positionLimit(dept, pos) {
   if (dept === '副會長' && pos === '副會長') return 2;
+  if (pos === '次長') return 4; // 每個部門最多 4 位次長
   return SINGLE_SEAT.includes(pos) ? 1 : null;
 }
 
@@ -656,7 +657,7 @@ async function drawPositions() {
     const n = (S.taken.find((t) => t.department === dept && t.position === p) || {}).taken || 0;
     const full = lim && n >= lim;
     return `<label class="chip"><input type="radio" class="sr-only" name="reg-position" id="reg-pos-${i}" value="${esc(p)}" ${full ? 'disabled' : ''}>${esc(p)}${
-      full ? '<span class="text-[13px] font-normal">（已有人）</span>' : ''}</label>`;
+      full ? `<span class="text-[13px] font-normal">（${lim === 1 ? '已有人' : `已滿 ${lim} 人`}）</span>` : ''}</label>`;
   }).join('');
 }
 
