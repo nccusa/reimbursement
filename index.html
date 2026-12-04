@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/app.css?v=202612040903" />
+  <link rel="stylesheet" href="assets/app.css?v=202612040934" />
   <script>try{var t=new URLSearchParams(location.search).get('theme')||localStorage.getItem('rb-theme');if(t&&/^(navy|green|lime|dark)$/.test(t)){document.documentElement.dataset.theme=t;localStorage.setItem('rb-theme',t);}}catch(e){}</script>
 </head>
 <body class="min-h-screen flex flex-col font-sans antialiased">
@@ -160,16 +160,32 @@
 
       <!-- ============ 登記／修改報帳 ============ -->
       <section id="view-form" hidden>
-        <a href="#/" class="link-btn mb-1">← 回到我的報帳</a>
+        <a href="#/" class="link-btn mb-1" id="form-back">← 回到我的報帳</a>
         <div class="page-head">
           <div>
             <h1 id="form-title">登記報帳</h1>
-            <p class="page-meta">財務部會照這份登記準備現金；每週日 23:59 截止下週的登記。</p>
+            <p class="page-meta" id="form-meta">財務部會照這份登記準備現金；每週日 23:59 截止下週的登記。</p>
           </div>
         </div>
         <div id="form-notice"></div>
 
         <form id="form-record" novalidate>
+          <!-- 後台「代為登記」才會出現：選要幫哪一位成員登記 -->
+          <section class="fsec" id="proxy-sec" aria-labelledby="fs-proxy" hidden>
+            <h2 class="fsec-title" id="fs-proxy">申請人</h2>
+            <div class="grid sm:grid-cols-2 gap-4 max-w-3xl">
+              <div>
+                <label class="label" for="f-proxy">幫誰登記</label>
+                <select class="input" id="f-proxy" autocomplete="off" aria-describedby="f-proxy-hint"></select>
+                <p class="hint" id="f-proxy-hint">只列出已核准的成員，報帳單會用他的名義送出。</p>
+              </div>
+              <div class="sm:pt-8">
+                <label class="flex items-start gap-3 min-h-[44px] cursor-pointer"><input id="f-notify" type="checkbox" class="mt-1 w-5 h-5 accent-brand" checked>
+                  <span>送出後寄信通知他<span class="block text-[15px] text-ink-2">信裡有明細、當天要帶的東西，他也可以自己登入列印報帳單。</span></span></label>
+              </div>
+            </div>
+          </section>
+
           <section class="fsec" aria-labelledby="fs-when">
             <h2 class="fsec-title" id="fs-when">報帳時段</h2>
             <fieldset>
@@ -251,7 +267,8 @@
           <div class="flex flex-wrap justify-center gap-3 pt-2">
             <button type="button" class="btn-secondary" data-action="print-forms-batch">列印報帳單</button>
             <a class="btn-secondary" id="success-calendar" target="_blank" rel="noopener">加入 Google 日曆</a>
-            <a class="btn-primary" href="#/">回到我的報帳</a>
+            <a class="btn-secondary" id="success-again" href="#/admin/new" hidden>再幫別人登記</a>
+            <a class="btn-primary" id="success-home" href="#/">回到我的報帳</a>
           </div>
         </div>
       </section>
@@ -271,6 +288,7 @@
             <button type="button" class="btn-ghost btn-sm" data-action="admin-refresh">重新整理</button>
             <button type="button" class="btn-secondary btn-sm" data-action="export-csv" id="btn-export">匯出 CSV</button>
             <button type="button" class="btn-secondary btn-sm" data-action="send-summary" id="btn-summary">寄總表給財務部</button>
+            <a class="btn-primary btn-sm" href="#/admin/new" id="btn-proxy-rec">代為登記</a>
           </div>
         </div>
         <div id="rec-next"></div>
@@ -297,7 +315,7 @@
           <div class="page-actions">
             <button type="button" class="btn-ghost btn-sm" data-action="admin-refresh">重新整理</button>
             <button type="button" class="btn-secondary btn-sm" data-action="print-sheet">列印簽收表</button>
-            <button type="button" class="btn-primary btn-sm" data-action="open-onsite" id="btn-onsite">現場補登</button>
+            <button type="button" class="btn-primary btn-sm" data-action="open-onsite" id="btn-onsite">代為登記</button>
           </div>
         </div>
         <fieldset class="toolbar">
@@ -572,10 +590,10 @@
   <div id="toast-region" class="fixed bottom-24 sm:bottom-6 right-4 left-4 sm:left-auto z-[60] flex flex-col gap-2 sm:w-[420px]" role="status" aria-live="polite"></div>
   <div id="print-area"></div>
 
-  <script src="assets/vendor/supabase.js?v=202612040903"></script>
-  <script src="assets/app.js?v=202612040903"></script>
-  <script src="assets/forms.js?v=202612040903"></script>
-  <script src="assets/xlsx-lite.js?v=202612040903"></script>
-  <script src="assets/admin.js?v=202612040903"></script>
+  <script src="assets/vendor/supabase.js?v=202612040934"></script>
+  <script src="assets/app.js?v=202612040934"></script>
+  <script src="assets/forms.js?v=202612040934"></script>
+  <script src="assets/xlsx-lite.js?v=202612040934"></script>
+  <script src="assets/admin.js?v=202612040934"></script>
 </body>
 </html>

@@ -190,6 +190,7 @@
     if (!A.recTab) A.recTab = perm('review') ? 'submitted' : 'approved';
     $('#btn-export').hidden = !perm('export');
     $('#btn-summary').hidden = !perm('mail');
+    $('#btn-proxy-rec').hidden = !perm('onsite');
     if (!A.records) $('#rec-list').innerHTML = loadingHtml;
     await Promise.all([loadRecords(true), RB.ensureBudget(), loadUsers()]);
     const dates = [...new Set(A.records.map((r) => r.reimbursement_date))].sort().reverse();
@@ -366,20 +367,20 @@
 
   /* ---------------- 單據詳情（右側抽屜） ---------------- */
 
-  function fixFields(r) {
+  function fixFields(r, px = 'fx') {
     const kv = r.kind === 'income' ? `income:${r.income_channel}` : r.kind;
     return `<div class="grid sm:grid-cols-2 gap-3">
-        <div><label class="label" for="fx-kind">類型</label><select class="input" id="fx-kind" autocomplete="off">${KIND_OPTS.map(([v, l]) => `<option value="${v}" ${v === kv ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-        <div><label class="label" for="fx-dept">部門別</label><select class="input" id="fx-dept" autocomplete="off">${DEPARTMENTS.map((d) => `<option ${d === r.department ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
+        <div><label class="label" for="${px}-kind">類型</label><select class="input" id="${px}-kind" autocomplete="off">${KIND_OPTS.map(([v, l]) => `<option value="${v}" ${v === kv ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div><label class="label" for="${px}-dept">部門別</label><select class="input" id="${px}-dept" autocomplete="off">${DEPARTMENTS.map((d) => `<option ${d === r.department ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
       </div>
-      <div><label class="label" for="fx-budget">預算科目</label><select class="input" id="fx-budget" autocomplete="off">
+      <div><label class="label" for="${px}-budget">預算科目</label><select class="input" id="${px}-budget" autocomplete="off">
         <option value="">不對應預算科目（用下面的代碼）</option>${budgetOptions(r.budget_item_id)}</select></div>
       <div class="grid sm:grid-cols-[150px_1fr] gap-3">
-        <div><label class="label" for="fx-code">類款代碼</label><input class="input" id="fx-code" value="${esc(r.category_code)}" autocomplete="off" maxlength="12"></div>
-        <div><label class="label" for="fx-name">科目名稱</label><input class="input" id="fx-name" value="${esc(r.account_name)}" autocomplete="off" maxlength="60"></div>
+        <div><label class="label" for="${px}-code">類款代碼</label><input class="input" id="${px}-code" value="${esc(r.category_code)}" autocomplete="off" maxlength="12"></div>
+        <div><label class="label" for="${px}-name">科目名稱</label><input class="input" id="${px}-name" value="${esc(r.account_name)}" autocomplete="off" maxlength="60"></div>
       </div>
       <p class="hint mt-0">選了預算科目，代碼會自動改成那個科目的代碼。</p>
-      <div class="max-w-xs"><label class="label" for="fx-amount">申請金額（元）</label><input class="input tabular-nums" id="fx-amount" value="${esc(r.amount)}" inputmode="numeric" autocomplete="off" maxlength="12"></div>`;
+      <div class="max-w-xs"><label class="label" for="${px}-amount">申請金額（元）</label><input class="input tabular-nums" id="${px}-amount" value="${esc(r.amount)}" inputmode="numeric" autocomplete="off" maxlength="12"></div>`;
   }
 
   function collectFix(r) {
@@ -423,7 +424,8 @@
   function detailParts(r) {
     const b = RB.budgetById(r.budget_item_id);
     const kv = (rows) => `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
-    const hist = [['登記', `${fmtTime(r.created_at)}${r.created_by && r.created_by !== r.submitter_id ? `・${esc(userName(r.created_by) || '財務部')}現場補登` : ''}`]];
+    const hist = [['登記', `${fmtTime(r.created_at)}${r.created_by && r.created_by !== r.submitter_id ? `・${esc(userName(r.created_by) || '財務部')}代為登記` : ''}`]];
+    if (r.corrected_at) hist.push(['更正', `${fmtTime(r.corrected_at)}・${esc(userName(r.corrected_by) || '財務部')}`]);
     if (r.reviewed_at) hist.push([r.status === 'returned' ? '退件' : '審核', `${fmtTime(r.reviewed_at)}・${esc(userName(r.reviewed_by))}`]);
     if (r.paid_at) hist.push(['完成', `${fmtTime(r.paid_at)}・${esc(userName(r.paid_by))}`]);
     if (r.status === 'cancelled') hist.push(['取消', esc(r.cancel_reason || '')]);
@@ -465,6 +467,9 @@
       body += actualField(r, '實際金額');
       foot = `<button type="button" class="btn-secondary btn-sm" data-action="rec-unpay" data-id="${rid}">撤回完成</button>
         <button type="button" class="btn-secondary btn-sm" data-action="rec-actual" data-id="${rid}">更正實際金額</button>`;
+    }
+    if (perm('onsite') && ['submitted', 'approved', 'returned'].includes(r.status)) {
+      foot = `<button type="button" class="btn-secondary btn-sm" data-action="rec-edit" data-id="${rid}">更正</button>${foot}`;
     }
     if (isAdmin() && r.status !== 'void') {
       foot = `<button type="button" class="btn-ghost btn-sm text-red-800 mr-auto" data-action="rec-void" data-id="${rid}">作廢</button>${foot}`;
@@ -527,10 +532,76 @@
     await withBusy(el, async () => {
       try {
         await rpc('rb_review_record', { p_id: r.id, p_action: 'approve', p_note: note || null, p_fix: Object.keys(fix).length ? fix : null });
-        toast(`已審核通過 ${r.id}${Object.keys(fix).length ? '（含更正）' : ''}`);
-        await afterChange({ mail: false });
+        toast(`已審核通過 ${r.id}${Object.keys(fix).length ? '（含更正，已寄信通知申請人）' : ''}`);
+        await afterChange({ mail: Object.keys(fix).length > 0 });
       } catch (e) { formAlert(detailBody(), errText(e)); }
     });
+  }
+
+  // 後台更正：報帳時間、領錢人、部門、類型、科目、金額都能改；改完寄信告訴申請人改了什麼
+  async function recEdit(el) {
+    const r = getRec(el.dataset.id);
+    if (!r) return;
+    const s = S.settings;
+    let saved = null;
+    let notify = true;
+    const ok = await modal({
+      title: `更正 ${r.id}`,
+      size: 'wide',
+      body: `<p class="text-ink-2">直接改成正確的內容。${r.status === 'returned' ? '這筆是退件，改完會回到「待審核」。' : '狀態不會變。'}勾選寄信的話，系統會寄信告訴 ${esc(r.submitter_name)} 改了哪些地方。</p>
+        <div class="grid sm:grid-cols-2 gap-3">
+          <div><label class="label" for="ed-date">報帳日</label><input class="input" type="date" id="ed-date" value="${esc(r.reimbursement_date)}" min="${esc(s.start_date)}" max="${esc(s.end_date)}" autocomplete="off"></div>
+          <div><label class="label" for="ed-time">到達時間</label><input class="input" type="time" id="ed-time" value="${esc(hhmm(r.arrival_time))}" autocomplete="off"></div>
+        </div>
+        <div><label class="label" for="ed-payee">實際領錢人</label><input class="input" id="ed-payee" value="${esc(r.payee)}" maxlength="30" autocomplete="off"></div>
+        ${fixFields(r, 'ed')}
+        <div><label class="label" for="ed-reason">更正說明<span class="optional">選填・會寫在信裡</span></label><textarea class="input min-h-[72px]" id="ed-reason" maxlength="200" autocomplete="off" placeholder="例如：金額依發票改成 800 元"></textarea></div>
+        <label class="flex items-start gap-3 min-h-[44px] cursor-pointer"><input id="ed-notify" type="checkbox" class="mt-1 w-5 h-5 accent-brand" checked>
+          <span>寄信通知 ${esc(r.submitter_name)}<span class="block text-[15px] text-ink-2 break-all">${esc(r.submitter_email)}</span></span></label>`,
+      submitLabel: '儲存更正',
+      onOpen: () => {
+        // 選了預算科目，代碼和名稱跟著換（和「更正後通過」一樣）
+        $('#ed-budget').addEventListener('change', () => {
+          const b = RB.budgetById($('#ed-budget').value);
+          if (b) { $('#ed-code').value = b.category_code; $('#ed-name').value = b.name; }
+        });
+      },
+      onSubmit: async () => {
+        const v = (id) => $(`#${id}`).value;
+        const errs = [];
+        const payee = clean(v('ed-payee'));
+        const code = normCode(v('ed-code'));
+        const name = clean(v('ed-name'));
+        const amt = RB.parseAmount(v('ed-amount'));
+        const reason = clean(v('ed-reason'));
+        const budgetId = v('ed-budget');
+        if (!v('ed-date') || v('ed-date') < s.start_date || v('ed-date') > s.end_date) errs.push([$('#ed-date'), `報帳日要在本學期（${s.start_date}～${s.end_date}）內`]);
+        if (!v('ed-time')) errs.push([$('#ed-time'), '請填到達時間']);
+        if (!payee || payee.length > 30 || /[<>]/.test(payee)) errs.push([$('#ed-payee'), '請填實際領錢人（1～30 字，不能包含 < 或 >）']);
+        if (!budgetId && !/^\d{1,2}-(\d{1,2}|R)-\d{1,2}-\d{1,2}$/.test(code)) errs.push([$('#ed-code'), '沒選預算科目時，請填正確的類款代碼，例如 3-1-2-4']);
+        if (!budgetId && !name) errs.push([$('#ed-name'), '沒選預算科目時，請填科目名稱']);
+        if (name.length > 60 || /[<>]/.test(name)) errs.push([$('#ed-name'), '科目名稱最多 60 字，不能包含 < 或 >']);
+        if (!amt) errs.push([$('#ed-amount'), '請填 1～10,000,000 的整數']);
+        if (/[<>]/.test(reason)) errs.push([$('#ed-reason'), '不能包含 < 或 >']);
+        if (!showErrors(errs)) return false;
+        const [kind, ch] = v('ed-kind').split(':');
+        const b = RB.budgetById(budgetId);
+        notify = $('#ed-notify').checked;
+        saved = await rpc('rb_staff_update_record', {
+          p_id: r.id, p_date: v('ed-date'), p_time: v('ed-time'), p_payee: payee, p_department: v('ed-dept'),
+          p_item: {
+            kind, income_channel: ch || null, budget_item_id: b ? b.id : null,
+            category_code: b ? '' : code, account_name: b && name === clean(b.name) ? '' : name, amount: String(amt),
+          },
+          p_reason: reason || null, p_notify: notify,
+        });
+        return true;
+      },
+    });
+    if (!ok) return;
+    toast(`已更正 ${r.id}${notify ? `，已寄信通知 ${r.submitter_name}` : ''}`);
+    A.lastOpen = saved?.id || r.id;
+    await afterChange({ mail: notify });
   }
 
   async function recReturn(el) {
@@ -689,81 +760,9 @@
     window.print();
   }
 
-  async function openOnsite() {
-    await Promise.all([loadUsers(), RB.ensureBudget()]);
-    const people = A.users.filter((u) => u.status !== 'disabled')
-      .sort((a, b) => DEPARTMENTS.indexOf(a.department) - DEPARTMENTS.indexOf(b.department) || a.full_name.localeCompare(b.full_name, 'zh-Hant'));
-    const s = S.settings;
-    let created = [];
-    let date = '';
-    const ok = await modal({
-      title: '現場補登',
-      body: `<p class="text-ink-2">幫沒有線上登記的人補一筆。不受報帳日、截止時間和暫停日限制，也不會寄確認信。</p>
-        <div><label class="label" for="os-user">申請人</label><select class="input" id="os-user" autocomplete="off"><option value="">請選擇</option>${
-          people.map((u) => `<option value="${u.id}">${esc(u.full_name)}（${esc(titleOf(u))}）${u.status === 'pending' ? '・待核准' : ''}</option>`).join('')}</select></div>
-        <div class="grid grid-cols-2 gap-3">
-          <div><label class="label" for="os-date">報帳日</label><input class="input" type="date" id="os-date" value="${A.dayDate || taipeiToday()}" min="${s.start_date}" max="${s.end_date}" autocomplete="off"></div>
-          <div><label class="label" for="os-time">到達時間</label><input class="input" type="time" id="os-time" value="${(A.dayDate || taipeiToday()) === taipeiToday() ? nowTime() : hhmm(s.regular_start)}" autocomplete="off"></div>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div><label class="label" for="os-payee">實際領錢人</label><input class="input" id="os-payee" maxlength="30" autocomplete="off"></div>
-          <div><label class="label" for="os-dept">部門別</label><select class="input" id="os-dept" autocomplete="off">${DEPARTMENTS.map((d) => `<option>${esc(d)}</option>`).join('')}</select></div>
-        </div>
-        <div><label class="label" for="os-kind">類型</label><select class="input" id="os-kind" autocomplete="off"><option value="">請選擇</option>${
-          KIND_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></div>
-        <div><label class="label" for="os-budget">預算科目</label><select class="input" id="os-budget" autocomplete="off"><option value="">不對應預算科目（用下面的代碼）</option>${budgetOptions('')}</select></div>
-        <div class="grid sm:grid-cols-[150px_1fr] gap-3">
-          <div><label class="label" for="os-code">類款代碼</label><input class="input" id="os-code" autocomplete="off" maxlength="12"></div>
-          <div><label class="label" for="os-name">科目名稱<span class="optional">有選預算科目可不填</span></label><input class="input" id="os-name" maxlength="60" autocomplete="off"></div>
-        </div>
-        <div class="max-w-xs"><label class="label" for="os-amount">金額（元）</label><input class="input tabular-nums" id="os-amount" inputmode="numeric" autocomplete="off" maxlength="12"></div>
-        <div><label class="label" for="os-note">備註<span class="optional">選填</span></label><input class="input" id="os-note" maxlength="200" autocomplete="off"></div>`,
-      submitLabel: '補登',
-      onOpen: () => {
-        $('#os-user').addEventListener('change', () => {
-          const u = people.find((x) => x.id === $('#os-user').value);
-          if (!u) return;
-          const payee = $('#os-payee');
-          if (!payee.value || payee.dataset.auto) { payee.value = u.full_name; payee.dataset.auto = '1'; }
-          $('#os-dept').value = u.department;
-        });
-        $('#os-payee').addEventListener('input', (e) => { delete e.target.dataset.auto; });
-      },
-      onSubmit: async () => {
-        const v = (id) => $(`#${id}`).value;
-        const errs = [];
-        const payee = clean(v('os-payee'));
-        const budgetId = v('os-budget');
-        const code = normCode(v('os-code'));
-        const name = clean(v('os-name'));
-        const amt = RB.parseAmount(v('os-amount'));
-        const note = clean(v('os-note'));
-        date = v('os-date');
-        if (!v('os-user')) errs.push([$('#os-user'), '請選擇申請人']);
-        if (!date) errs.push([$('#os-date'), '請選擇報帳日']);
-        if (!v('os-time')) errs.push([$('#os-time'), '請填到達時間']);
-        if (!payee || payee.length > 30 || /[<>]/.test(payee)) errs.push([$('#os-payee'), '請填實際領錢人（1～30 字）']);
-        if (!v('os-kind')) errs.push([$('#os-kind'), '請選擇類型']);
-        if (!budgetId && !/^\d{1,2}-(\d{1,2}|R)-\d{1,2}-\d{1,2}$/.test(code)) errs.push([$('#os-code'), '沒選預算科目時，請填正確的類款代碼']);
-        if (!budgetId && !name) errs.push([$('#os-name'), '沒選預算科目時，請填科目名稱']);
-        if (/[<>]/.test(name)) errs.push([$('#os-name'), '不能包含 < 或 >']);
-        if (!amt) errs.push([$('#os-amount'), '請填 1～10,000,000 的整數']);
-        if (/[<>]/.test(note)) errs.push([$('#os-note'), '不能包含 < 或 >']);
-        if (!showErrors(errs)) return false;
-        const [kind, ch] = v('os-kind').split(':');
-        created = await rpc('rb_onsite_create', {
-          p_submitter: v('os-user'), p_date: date, p_time: v('os-time'), p_payee: payee, p_department: v('os-dept'),
-          p_items: [{ kind, income_channel: ch || null, budget_item_id: budgetId ? Number(budgetId) : null, category_code: code, account_name: name, amount: String(amt) }],
-          p_note: note || null,
-        }) || [];
-        return true;
-      },
-    });
-    if (!ok) return;
-    toast(`已補登 ${created.map((r) => r.id).join('、')}`);
-    if (date) A.dayDate = date;
-    A.lastOpen = created[0]?.id || '';
-    await afterChange({ mail: false });
+  // 代為登記：用和成員一樣的登記表（多筆、即時預覽紙本），帶入目前選的報帳日
+  function openOnsite() {
+    location.hash = `#/admin/new${A.dayDate ? `?date=${encodeURIComponent(A.dayDate)}` : ''}`;
   }
 
   /* ---------------- 人員與權限 ---------------- */
@@ -1697,6 +1696,7 @@
   const MAIL_TYPE = {
     batch_submitted: '登記確認信', record_cancelled: '取消通知', record_returned: '退件通知', record_done: '完成通知', record_void: '作廢通知',
     reminder: '報帳前一天提醒', account_approved: '帳號核准通知', password_reset: '密碼重設驗證碼', summary: '報帳總表', test: '測試信',
+    staff_created: '代為登記通知', record_corrected: '更正通知',
   };
   const MAIL_STATUS = {
     pending_approval: ['待核准', 'tag-submitted'], approved: ['排隊中', 'tag-submitted'], sending: ['寄送中', 'tag-approved'],
@@ -1784,7 +1784,7 @@
   const ACTION_LABEL = {
     register: '註冊帳號', record_submit: '登記報帳', record_edit: '修改報帳', record_cancel: '取消報帳', record_approve: '審核通過',
     record_return: '退件', record_reopen: '撤回審核', record_pay: '撥款／收款完成', record_unpay: '撤回完成', record_actual: '更正實際金額',
-    record_void: '作廢', record_onsite: '現場補登', user_approve: '核准帳號', user_disable: '停用帳號', user_enable: '重新啟用帳號',
+    record_void: '作廢', record_onsite: '代為登記', record_staff_edit: '後台更正', user_approve: '核准帳號', user_disable: '停用帳號', user_enable: '重新啟用帳號',
     user_reject: '拒絕帳號', term_reset: '換屆', admin_set_password: '管理員重設密碼', password_reset: '忘記密碼重設', email_test: '寄測試信',
     email_summary: '寄總表', email_retry: '重寄失敗的信', settings_update: '修改設定', profile_update: '修改人員資料', profile_delete: '刪除人員資料',
   };
@@ -1939,6 +1939,7 @@
     'discord-match': (el) => discordMatch(el),
     'print-forms-group': (el) => { const ids = el.dataset.ids.split(','); return window.RBForms.arrange(A.records.filter((r) => ids.includes(r.id))); },
     'open-onsite': () => openOnsite(),
+    'rec-edit': (el) => recEdit(el),
     'user-approve': (el) => userStatus(el, 'approve'),
     'user-reject': (el) => userReject(el),
     'user-disable': (el) => userDisable(el),

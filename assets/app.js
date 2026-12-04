@@ -172,6 +172,16 @@ function setFieldError(el, msg) {
     addDescribedBy(el, id);
   }
 }
+// 改了某一格，就把那一格的錯誤訊息拿掉（不用等下次送出）
+function clearFieldError(el) {
+  if (!el) return;
+  document.getElementById(`${el.id || 'field'}-err`)?.remove();
+  if (el.getAttribute('aria-invalid') === 'true') {
+    el.removeAttribute('aria-invalid');
+    const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter((x) => x && !x.endsWith('-err'));
+    if (ids.length) el.setAttribute('aria-describedby', ids.join(' ')); else el.removeAttribute('aria-describedby');
+  }
+}
 function clearErrors(root = document) {
   $$('.field-err, .form-alert', root).forEach((p) => p.remove());
   $$('[aria-invalid="true"]', root).forEach((el) => {
@@ -371,6 +381,7 @@ const S = {
   mine: null,
   homeTab: 'active',
   lastBatch: null,
+  lastBatchFor: null, // 後台代為登記時：幫誰登記、有沒有寄信
   dirty: false,
   lastActive: Date.now(),
 };
@@ -457,6 +468,32 @@ function slotDays({ special = false, limit = 10 } = {}) {
   return out;
 }
 
+// 後台代為登記：今天＋接下來的一般和例會授權報帳日，已截止、暫停中的也能選；另外可以挑學期內任何一天
+function staffDay(d) {
+  const s = S.settings;
+  const w = dow(d);
+  const type = w === s.regular_day ? 'regular' : w === s.special_day ? 'special' : 'other';
+  return {
+    d, type, ok: true, paused: S.paused.get(d) || '', closed: taipeiToday() > cutoffOf(d),
+    win: type === 'special' ? [s.special_start, s.special_end] : [s.regular_start, s.regular_end],
+  };
+}
+function staffDays(preset) {
+  const s = S.settings;
+  if (!s) return [];
+  const today = taipeiToday();
+  const out = [];
+  const add = (d) => { if (d >= s.start_date && d <= s.end_date && !out.some((o) => o.d === d)) out.push(staffDay(d)); };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(preset || '')) add(preset);
+  add(today);
+  let d = today > s.start_date ? today : s.start_date;
+  for (let i = 0; d <= s.end_date && out.length < 11 && i < 120; i += 1, d = addDays(d, 1)) {
+    const w = dow(d);
+    if (w === s.regular_day || w === s.special_day) add(d);
+  }
+  return out.sort((a, b) => a.d.localeCompare(b.d));
+}
+
 // 依類型組出「當天要帶」清單（和資料庫 rb_carry_text 同一套規則）
 function carryList(items) {
   const c = S.settings?.carry_list || {};
@@ -533,6 +570,11 @@ async function route() {
     if (h === '/new') return await renderForm(null);
     if (h.startsWith('/edit/')) return await renderForm(decodeURIComponent(h.slice(6)));
     if (h === '/done') return renderSuccess();
+    if (h === '/admin/new' || h.startsWith('/admin/new?')) {
+      if (!perm('onsite')) { location.replace('#/admin'); return undefined; }
+      const qs = new URLSearchParams(h.split('?')[1] || '');
+      return await renderForm(null, { proxy: true, date: qs.get('date') || '' });
+    }
     if (h.startsWith('/admin')) {
       if (!isStaff()) { location.replace('#/'); return undefined; }
       return await window.RBAdmin.render(h.slice(6) || '/records');
@@ -770,7 +812,7 @@ async function openChangePassword() {
 
 function resetState() {
   DRAFT = null;
-  Object.assign(S, { session: null, profile: null, mine: null, budget: null, budgetAt: 0, lastBatch: null, dirty: false, homeTab: 'active' });
+  Object.assign(S, { session: null, profile: null, mine: null, budget: null, budgetAt: 0, lastBatch: null, lastBatchFor: null, dirty: false, homeTab: 'active' });
   window.RBAdmin?.reset?.();
   $$('form').forEach((f) => f.reset());
   clearErrors();
@@ -913,12 +955,13 @@ async function cancelRecord(id) {
 
 /* ---------------- 登記／修改報帳 ---------------- */
 
-const F = { editing: null, date: '', time: '', payee: '', department: '', note: '', items: [], seq: 0, days: [] };
+const F = { editing: null, date: '', time: '', payee: '', department: '', note: '', items: [], seq: 0, days: [], proxyMode: false, proxy: null, people: [] };
 // 登記到一半離開（例如不小心按到返回鍵），先記在這個分頁的記憶體裡，回到「登記報帳」時恢復；送出成功、登出就清掉
 let DRAFT = null;
 function keepDraft() {
   if ($('#view-form').hidden || F.editing || !S.dirty || !S.profile) return;
-  DRAFT = { owner: S.profile.id, date: F.date, time: F.time, payee: F.payee, department: F.department, note: F.note, items: F.items.map((it) => ({ ...it })), seq: F.seq };
+  DRAFT = { owner: S.profile.id, mode: F.proxyMode ? 'proxy' : 'self', proxyId: F.proxy?.id || '', date: F.date, time: F.time, payee: F.payee,
+    department: F.department, note: F.note, items: F.items.map((it) => ({ ...it })), seq: F.seq };
 }
 const newItem = (over = {}) => ({ uid: ++F.seq, kind: '', channel: '', bdept: '', showDept: false, budgetId: '', manual: false, code: '', name: '', amount: '', ...over });
 // 類型和「錢怎麼交回」合成一個選單
@@ -945,12 +988,29 @@ function remainingFor(b) {
   return rem;
 }
 
-async function renderForm(editId) {
-  showView('form', editId ? '修改報帳' : '登記報帳');
+// 後台「代為登記」用：已核准的成員
+async function loadPeople() {
+  const list = await q(sb.from('rb_profiles').select('id, full_name, department, position, email, status').eq('status', 'active'));
+  F.people = (list || []).sort((a, b) => DEPARTMENTS.indexOf(a.department) - DEPARTMENTS.indexOf(b.department)
+    || a.full_name.localeCompare(b.full_name, 'zh-Hant'));
+}
+function drawProxy() {
+  const groups = DEPARTMENTS.map((d) => [d, F.people.filter((u) => u.department === d)]).filter(([, l]) => l.length);
+  $('#f-proxy').innerHTML = `<option value="">請選擇</option>${groups.map(([d, l]) => `<optgroup label="${esc(d)}">${
+    l.map((u) => `<option value="${esc(u.id)}" ${F.proxy?.id === u.id ? 'selected' : ''}>${esc(u.full_name)}（${esc(u.position)}）</option>`).join('')}</optgroup>`).join('')}`;
+}
+const deptOptions = () => `${F.department ? '' : '<option value="">請先選申請人</option>'}${
+  DEPARTMENTS.map((d) => `<option ${d === F.department ? 'selected' : ''}>${esc(d)}</option>`).join('')}`;
+
+async function renderForm(editId, opts = {}) {
+  const proxyMode = !editId && Boolean(opts.proxy);
+  showView('form', editId ? '修改報帳' : proxyMode ? '代為登記報帳' : '登記報帳');
   $('#items').innerHTML = loadingHtml;
-  await Promise.all([ensureBudget(true), loadMine()]);
+  await Promise.all([ensureBudget(true), proxyMode ? loadPeople() : loadMine()]);
   F.editing = null;
   F.seq = 0;
+  F.proxyMode = proxyMode;
+  F.proxy = null;
   let restored = false;
   $('#form-notice').innerHTML = '';
   if (editId) {
@@ -971,23 +1031,34 @@ async function renderForm(editId) {
     if (r.status === 'returned' && r.review_note) {
       $('#form-notice').innerHTML = `<div class="notice-error mb-6"><strong>退件原因：</strong>${esc(r.review_note)}</div>`;
     }
-  } else if (DRAFT && DRAFT.owner === S.profile.id) {
+  } else if (DRAFT && DRAFT.owner === S.profile.id && (DRAFT.mode || 'self') === (proxyMode ? 'proxy' : 'self')) {
     Object.assign(F, { date: DRAFT.date, time: DRAFT.time, payee: DRAFT.payee, department: DRAFT.department, note: DRAFT.note || '', seq: DRAFT.seq });
     F.items = DRAFT.items.map((it) => ({ ...it }));
+    if (proxyMode) F.proxy = F.people.find((u) => u.id === DRAFT.proxyId) || null;
     restored = true;
     $('#form-notice').innerHTML = `<div class="notice-warn mb-6 flex flex-wrap items-center justify-between gap-3"><p>已恢復你剛剛還沒送出的內容。</p>
       <button type="button" class="btn-secondary btn-sm" data-action="draft-clear">清空重填</button></div>`;
+  } else if (proxyMode) {
+    Object.assign(F, { date: opts.date || '', time: '', payee: '', department: '', note: '' });
+    F.items = [newItem({ bdept: defaultBDept('') })];
   } else {
     Object.assign(F, { date: '', time: '', payee: S.profile.full_name, department: S.profile.department, note: '' });
     F.items = [newItem({ bdept: defaultBDept(S.profile.department) })];
   }
-  $('#form-title').textContent = F.editing ? `修改報帳 ${F.editing.id}` : '登記報帳';
-  $('#btn-submit-record').textContent = F.editing ? '儲存並重新送出' : '確認送出';
+  $('#form-title').textContent = F.editing ? `修改報帳 ${F.editing.id}` : proxyMode ? '代為登記報帳' : '登記報帳';
+  $('#form-meta').textContent = proxyMode
+    ? '幫已核准的成員登記，不受報帳日、截止時間和暫停日限制。報帳單用他的名義送出，一樣要會計單位審核。'
+    : '財務部會照這份登記準備現金；每週日 23:59 截止下週的登記。';
+  $('#form-back').href = proxyMode ? '#/admin/records' : '#/';
+  $('#form-back').textContent = proxyMode ? '← 回到總表' : '← 回到我的報帳';
+  $('#proxy-sec').hidden = !proxyMode;
+  if (proxyMode) { drawProxy(); $('#f-notify').checked = true; }
+  $('#btn-submit-record').textContent = F.editing ? '儲存並重新送出' : proxyMode ? '代為登記並送出' : '確認送出';
   $('#f-note').closest('div').hidden = Boolean(F.editing);
   $('#f-payee').value = F.payee;
-  $('#f-department').innerHTML = DEPARTMENTS.map((d) => `<option ${d === F.department ? 'selected' : ''}>${esc(d)}</option>`).join('');
+  $('#f-department').innerHTML = deptOptions();
   $('#f-note').value = F.editing ? '' : (F.note || '');
-  F.days = slotDays({ special: S.profile.can_special, limit: 10 });
+  F.days = proxyMode ? staffDays(F.date) : slotDays({ special: S.profile.can_special, limit: 10 });
   $('#kind-help').innerHTML = KIND_OPTS.map((k) => `<dt class="font-semibold text-ink">${k.label}</dt><dd>${k.desc}</dd>`).join('');
   S.dirty = restored;
   clearErrors($('#form-record'));
@@ -1000,6 +1071,18 @@ async function renderForm(editId) {
 function drawDates() {
   if (F.date && !F.days.some((o) => o.d === F.date && o.ok)) { F.date = ''; F.time = ''; }
   const box = $('#date-options');
+  if (F.proxyMode) {
+    const s = S.settings;
+    const today = taipeiToday();
+    box.innerHTML = `${F.days.map((o) => {
+      const tags = [o.d === today ? '今天' : '', o.type === 'special' ? '例會授權' : '',
+        o.type !== 'other' && o.paused ? '暫停中' : '', o.type !== 'other' && !o.paused && o.closed && o.d >= today ? '已截止' : ''].filter(Boolean);
+      return `<label class="chip"><input type="radio" class="sr-only" name="f-date" id="f-date-${o.d}" value="${o.d}" ${o.d === F.date ? 'checked' : ''}>${fmtDay(o.d)}${tags.map((x) => `・${x}`).join('')}</label>`;
+    }).join('')}<span class="inline-flex flex-wrap items-center gap-2"><label class="text-[15px] text-ink-2" for="f-date-other">其他日期</label>
+      <input class="input w-auto" type="date" id="f-date-other" min="${s.start_date}" max="${s.end_date}" autocomplete="off"></span>`;
+    drawDateHint();
+    return;
+  }
   if (!F.days.length) {
     box.innerHTML = '<p class="notice-warn w-full">本學期已經沒有可以登記的報帳日了；有急需請直接聯繫財務部。</p>';
     $('#date-hint').textContent = '';
@@ -1011,6 +1094,10 @@ function drawDates() {
 }
 function drawDateHint() {
   const o = F.days.find((x) => x.d === F.date);
+  if (F.proxyMode) {
+    $('#date-hint').textContent = `${o ? `${fmtDay(o.d)} 用${o.type === 'special' ? '例會授權報帳' : '一般報帳'}時段 ${hhmm(o.win[0])}–${hhmm(o.win[1])}。` : ''}代為登記不受報帳日、截止時間和暫停日限制，標「已截止」「暫停中」的日子也可以選。`;
+    return;
+  }
   const off = F.days.filter((x) => !x.ok).map((x) => `${fmtDay(x.d)}${x.paused ? `暫停（${x.paused}）` : '已截止'}`);
   $('#date-hint').textContent = o
     ? `${o.type === 'regular' ? '一般報帳' : '例會授權報帳'} ${hhmm(o.win[0])}–${hhmm(o.win[1])}・${fmtDay(cutoffOf(o.d))} 23:59 截止登記`
@@ -1180,7 +1267,35 @@ function drawPreview() {
 
 function onFormChange(e) {
   const t = e.target;
-  if (t.name === 'f-date') { F.date = t.value; drawTimes(); drawDateHint(); }
+  clearFieldError(t.type === 'radio' ? t.closest('fieldset') : t);
+  if (t.id === 'f-date-other') clearFieldError(t.closest('fieldset'));
+  if (t.id === 'f-proxy') {
+    const prev = F.proxy;
+    F.proxy = F.people.find((u) => u.id === t.value) || null;
+    if (F.proxy) {
+      // 領錢人、部門別還是預設值（空的或上一位的）才跟著換，自己改過的不動
+      if (!clean(F.payee) || (prev && F.payee === prev.full_name)) { F.payee = F.proxy.full_name; $('#f-payee').value = F.payee; clearFieldError($('#f-payee')); }
+      if (!F.department || (prev && F.department === prev.department)) {
+        const old = defaultBDept(F.department);
+        F.department = F.proxy.department;
+        $('#f-department').innerHTML = deptOptions();
+        clearFieldError($('#f-department'));
+        F.items.forEach((it) => { if (!it.budgetId && !it.manual && it.bdept === old) it.bdept = defaultBDept(F.department); });
+        drawItems();
+      }
+    }
+  } else if (t.id === 'f-notify') {
+    return;
+  } else if (t.id === 'f-date-other') {
+    const s = S.settings;
+    const d = t.value;
+    if (!d || d < s.start_date || d > s.end_date) return;
+    if (!F.days.some((o) => o.d === d)) { F.days.push(staffDay(d)); F.days.sort((a, b) => a.d.localeCompare(b.d)); }
+    F.date = d;
+    drawDates();
+    drawTimes();
+    $(`#f-date-${d}`)?.focus();
+  } else if (t.name === 'f-date') { F.date = t.value; drawTimes(); drawDateHint(); }
   else if (t.name === 'f-time') { F.time = t.value; }
   else if (t.id === 'f-department') {
     const old = defaultBDept(F.department);
@@ -1224,6 +1339,7 @@ function onFormChange(e) {
 
 function onFormInput(e) {
   const t = e.target;
+  clearFieldError(t);
   if (t.id === 'f-payee') F.payee = t.value;
   else if (t.id === 'f-note') F.note = t.value;
   else {
@@ -1242,6 +1358,7 @@ function validateForm() {
   const form = $('#form-record');
   clearErrors(form);
   const errs = [];
+  if (F.proxyMode && !F.proxy) errs.push([$('#f-proxy'), '請選擇要幫哪一位成員登記']);
   if (!F.date) errs.push([$('#date-options').closest('fieldset'), '請選擇報帳日', $('#date-options input:not(:disabled)')]);
   else if (!F.time) errs.push([$('#time-options').closest('fieldset'), '請選擇大約幾點到', $('#time-options input')]);
   const payee = clean(F.payee);
@@ -1292,6 +1409,20 @@ async function onSubmitRecord(e) {
         S.budget = null;
         toast('已儲存修改，等會計單位重新審核');
         go('#/');
+      } else if (F.proxyMode) {
+        const who = F.proxy;
+        const notify = $('#f-notify').checked;
+        const rows = await rpc('rb_onsite_create', {
+          p_submitter: who.id, p_date: F.date, p_time: F.time, p_payee: clean(F.payee), p_department: F.department,
+          p_items: F.items.map(toPayload), p_note: clean(F.note) || null, p_notify: notify,
+        });
+        S.dirty = false;
+        DRAFT = null;
+        S.budget = null;
+        S.lastBatch = rows || [];
+        S.lastBatchFor = { name: who.full_name, email: who.email, notify };
+        if (notify) kickMail();
+        go('#/done');
       } else {
         const rows = await rpc('rb_submit_records', {
           p_date: F.date, p_time: F.time, p_payee: clean(F.payee), p_department: F.department,
@@ -1301,6 +1432,7 @@ async function onSubmitRecord(e) {
         DRAFT = null;
         S.budget = null;
         S.lastBatch = rows || [];
+        S.lastBatchFor = null;
         kickMail();
         go('#/done');
       }
@@ -1328,8 +1460,14 @@ function renderSuccess() {
   if (!rows || !rows.length) { location.replace('#/'); return; }
   showView('success', '已登記報帳');
   const r = rows[0];
-  $('#success-title').textContent = `已登記 ${rows.length} 筆報帳`;
-  $('#success-sub').textContent = `${fmtDay(r.reimbursement_date)} ${hhmm(r.arrival_time)} 到會辦，領錢人 ${r.payee} 本人到場簽名。確認信會寄到 ${S.profile.email}。`;
+  const forWho = S.lastBatchFor;
+  $('#success-title').textContent = forWho ? `已幫 ${forWho.name} 登記 ${rows.length} 筆報帳` : `已登記 ${rows.length} 筆報帳`;
+  $('#success-sub').textContent = `${fmtDay(r.reimbursement_date)} ${hhmm(r.arrival_time)} 到會辦，領錢人 ${r.payee} 本人到場簽名。${
+    forWho ? (forWho.notify ? `通知信會寄到 ${forWho.email}。` : '沒有寄信通知。') : `確認信會寄到 ${S.profile.email}。`}`;
+  $('#success-home').href = forWho ? '#/admin/records' : '#/';
+  $('#success-home').textContent = forWho ? '回到總表' : '回到我的報帳';
+  $('#success-again').hidden = !forWho;
+  $('#success-calendar').hidden = Boolean(forWho);
   $('#success-list').innerHTML = `<ul class="divide-y divide-line border-y border-line">${rows.map((x) => `<li class="flex justify-between gap-3 py-2.5">
       <span><span class="block font-semibold">${esc(x.account_name)}</span><span class="text-base text-ink-2">${esc(x.id)}・${esc(kindLabel(x))}・${esc(x.category_code)}</span></span>
       <span class="font-semibold tabular-nums whitespace-nowrap">${money(x.amount)}</span></li>`).join('')}</ul>
