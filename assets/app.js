@@ -108,7 +108,7 @@ const emptyHtml = (msg) => `<div class="card card-pad text-center text-ink-2">${
 function validPositions(dept) {
   if (dept === '會長') return ['會長'];
   if (dept === '副會長') return ['副會長'];
-  if (dept === '學生議會') return ['議長', '副議長', '議員'];
+  if (dept === '學生議會') return ['議長', '副議長', '議員', '秘書處'];
   if (dept === '評委會') return ['主席', '副主席', '委員'];
   if (dept === '選委會') return ['主委', '副主委', '委員'];
   if (DEPARTMENTS.includes(dept)) return ['部長', '次長', '部員'];
