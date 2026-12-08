@@ -35,7 +35,7 @@ const ROLE_PERMS = {
   finance: ['view', 'pay', 'onsite', 'export', 'mail'],
   accountant: ['view', 'review', 'onsite', 'export', 'mail', 'budget'],
 };
-const SINGLE_SEAT = ['會長', '部長', '主委', '副主委', '議長', '副議長', '主席', '副主席'];
+const SINGLE_SEAT = ['會長', '部長', '主委', '副主委', '議長', '副議長', '秘書長', '主席', '副主席'];
 
 /* ---------------- 小工具 ---------------- */
 
@@ -108,8 +108,8 @@ const emptyHtml = (msg) => `<div class="card card-pad text-center text-ink-2">${
 function validPositions(dept) {
   if (dept === '會長') return ['會長'];
   if (dept === '副會長') return ['副會長'];
-  if (dept === '學生議會') return ['議長', '副議長', '議員', '秘書處'];
-  if (dept === '評委會') return ['主席', '副主席', '委員'];
+  if (dept === '學生議會') return ['議長', '副議長', '秘書長', '議員', '秘書處'];
+  if (dept === '評委會') return ['主委', '副主委', '委員'];
   if (dept === '選委會') return ['主委', '副主委', '委員'];
   if (DEPARTMENTS.includes(dept)) return ['部長', '次長', '部員'];
   return [];
@@ -444,7 +444,10 @@ function budgetDepts() {
   for (const b of S.budget || []) if (!out.includes(b.department)) out.push(b.department);
   return out;
 }
-const defaultBDept = (dept) => (budgetDepts().includes(dept) ? dept : budgetDepts()[0] || '');
+// 行政費（預算書的類 5）不屬於任何部門，是依職位給每個人的額度，登記時另外列在科目清單最下面
+const FEE_DEPT = '行政費';
+const formDepts = () => budgetDepts().filter((d) => d !== FEE_DEPT);
+const defaultBDept = (dept) => (formDepts().includes(dept) ? dept : formDepts()[0] || '');
 
 // 列出接下來可以選的報帳日（含暫停、已截止的日子，標成不能選）
 function slotDays({ special = false, limit = 10 } = {}) {
@@ -956,7 +959,7 @@ async function cancelRecord(id) {
 
 /* ---------------- 登記／修改報帳 ---------------- */
 
-const F = { editing: null, date: '', time: '', payee: '', department: '', note: '', items: [], seq: 0, days: [], proxyMode: false, proxy: null, people: [] };
+const F = { editing: null, date: '', time: '', payee: '', department: '', note: '', items: [], seq: 0, days: [], proxyMode: false, proxy: null, people: [], fee: null };
 // 登記到一半離開（例如不小心按到返回鍵），先記在這個分頁的記憶體裡，回到「登記報帳」時恢復；送出成功、登出就清掉
 let DRAFT = null;
 function keepDraft() {
@@ -989,6 +992,38 @@ function remainingFor(b) {
   return rem;
 }
 
+// 行政費個人額度：一級幹部 1,000、次長 500（規則在資料庫 rb_admin_fee_rules）；沒有額度的人回傳 null
+async function loadFee(uid) {
+  try {
+    const rows = await rpc('rb_admin_fee_status', { p_user: uid || null });
+    const f = (rows || [])[0];
+    return f && Number(f.quota) > 0 && f.budget_item_id ? f : null;
+  } catch (_) {
+    return null;
+  }
+}
+const feeItem = () => (F.fee ? budgetById(F.fee.budget_item_id) : null);
+const isFeeItem = (it) => Boolean(F.fee && !isManual(it) && it.budgetId && String(it.budgetId) === String(F.fee.budget_item_id));
+function feeAvail() {
+  if (!F.fee) return 0;
+  let a = Number(F.fee.remaining) || 0;
+  const r = F.editing;
+  if (r && r.status === 'submitted' && r.category_code === F.fee.category_code) a += Number(r.amount) || 0;
+  return a;
+}
+const feeTotal = () => F.items.filter(isFeeItem).reduce((s, it) => s + (parseAmount(it.amount) || 0), 0);
+const feeWho = () => (F.proxyMode ? (F.proxy?.full_name || '他') : '你');
+// 代為登記換人時重新查額度；原本選了上一位的行政費科目就清掉
+async function refreshFee() {
+  const old = F.fee;
+  F.fee = F.proxy ? await loadFee(F.proxy.id) : null;
+  if (old && (!F.fee || String(F.fee.budget_item_id) !== String(old.budget_item_id))) {
+    F.items.forEach((it) => { if (String(it.budgetId) === String(old.budget_item_id)) it.budgetId = ''; });
+  }
+  drawItems();
+  drawSummary();
+}
+
 // 後台「代為登記」用：已核准的成員
 async function loadPeople() {
   const list = await q(sb.from('rb_profiles').select('id, full_name, department, position, email, status').eq('status', 'active'));
@@ -1007,7 +1042,8 @@ async function renderForm(editId, opts = {}) {
   const proxyMode = !editId && Boolean(opts.proxy);
   showView('form', editId ? '修改報帳' : proxyMode ? '代為登記報帳' : '登記報帳');
   $('#items').innerHTML = loadingHtml;
-  await Promise.all([ensureBudget(true), proxyMode ? loadPeople() : loadMine()]);
+  const [, , fee] = await Promise.all([ensureBudget(true), proxyMode ? loadPeople() : loadMine(), proxyMode ? null : loadFee(null)]);
+  F.fee = fee || null;
   F.editing = null;
   F.seq = 0;
   F.proxyMode = proxyMode;
@@ -1025,7 +1061,7 @@ async function renderForm(editId, opts = {}) {
     const b = budgetById(r.budget_item_id);
     Object.assign(F, { date: r.reimbursement_date, time: hhmm(r.arrival_time), payee: r.payee, department: r.department, note: '' });
     F.items = [newItem({
-      kind: r.kind, channel: r.income_channel || '', bdept: b ? b.department : defaultBDept(r.department),
+      kind: r.kind, channel: r.income_channel || '', bdept: b && formDepts().includes(b.department) ? b.department : defaultBDept(r.department),
       budgetId: b ? String(b.id) : '', manual: !b, code: b ? '' : r.category_code,
       name: b && r.account_name === b.name ? '' : r.account_name, amount: String(r.amount),
     })];
@@ -1036,6 +1072,7 @@ async function renderForm(editId, opts = {}) {
     Object.assign(F, { date: DRAFT.date, time: DRAFT.time, payee: DRAFT.payee, department: DRAFT.department, note: DRAFT.note || '', seq: DRAFT.seq });
     F.items = DRAFT.items.map((it) => ({ ...it }));
     if (proxyMode) F.proxy = F.people.find((u) => u.id === DRAFT.proxyId) || null;
+    if (proxyMode && F.proxy) F.fee = await loadFee(F.proxy.id);
     restored = true;
     $('#form-notice').innerHTML = `<div class="notice-warn mb-6 flex flex-wrap items-center justify-between gap-3"><p>已恢復你剛剛還沒送出的內容。</p>
       <button type="button" class="btn-secondary btn-sm" data-action="draft-clear">清空重填</button></div>`;
@@ -1118,6 +1155,10 @@ function drawTimes() {
 }
 
 function budgetLine(b) {
+  if (F.fee && String(b.id) === String(F.fee.budget_item_id)) {
+    const a = feeAvail();
+    return `${esc(b.name)}・${esc(b.category_code)}・${esc(feeWho())}的行政費額度 ${money(F.fee.quota)}，這學期還可報 <strong class="${a <= 0 ? 'text-red-800' : 'text-ink'}">${money(a)}</strong>`;
+  }
   if (b.is_income) return `${esc(b.name)}・${esc(b.category_code)}・預估收入 ${money(b.budget_amount)}・已入帳 ${money(b.used)}`;
   const rem = remainingFor(b);
   return `${esc(b.name)}・${esc(b.category_code)}・預算 ${money(b.budget_amount)}・剩 <strong class="${rem < 0 ? 'text-red-800' : 'text-ink'}">${money(rem)}</strong>`;
@@ -1125,6 +1166,14 @@ function budgetLine(b) {
 
 function overWarn(it) {
   if (isManual(it) || !it.budgetId || it.kind === 'income') return '';
+  if (isFeeItem(it)) {
+    const total = feeTotal();
+    const avail = feeAvail();
+    if (!parseAmount(it.amount) || total <= avail) return '';
+    return F.proxyMode
+      ? `<p class="font-semibold" style="color:#92400e">超過${esc(feeWho())}的行政費額度：這學期還可報 ${money(avail)}，這次合計 ${money(total)}。代為登記還是可以送出。</p>`
+      : `<p class="font-semibold text-red-800">超過你的行政費額度：這學期還可報 ${money(avail)}，這次合計 ${money(total)}，請改金額。</p>`;
+  }
   const b = budgetById(it.budgetId);
   const amt = parseAmount(it.amount);
   if (!b || b.is_income || !amt) return '';
@@ -1161,11 +1210,21 @@ function itemHtml(it, i) {
   if (hasBudget()) {
     const list = (S.budget || []).filter((x) => x.department === it.bdept && (!it.kind || x.is_income === income));
     const groups = budgetGroups(list);
+    const fee = !income ? feeItem() : null;
+    const feeOpt = fee && !list.includes(fee)
+      ? `<optgroup label="行政費（個人額度）"><option value="${fee.id}" ${!manual && String(fee.id) === it.budgetId ? 'selected' : ''}>${
+        esc(fee.name.split('｜').pop())}（${esc(fee.category_code)}）・${esc(feeWho())}還可報 ${money(feeAvail())}</option></optgroup>`
+      : '';
+    // 選了清單裡沒有的科目（例如以前選的行政費），還是要顯示出來
+    const cur = !manual ? budgetById(it.budgetId) : null;
+    const curOpt = cur && !list.includes(cur) && cur !== fee
+      ? `<optgroup label="${esc(cur.department)}"><option value="${cur.id}" selected>${esc(cur.name)}（${esc(cur.category_code)}）</option></optgroup>` : '';
     budgetCell = `<div class="it-budget">${lab('budget', '預算科目')}
       <select class="input" id="${p}-budget" data-f="budgetId" autocomplete="off">
-        <option value="">${list.length ? '請選擇' : `${esc(it.bdept)}沒有${it.kind ? (income ? '收入' : '支出') : ''}科目`}</option>
+        <option value="">${list.length || fee ? '請選擇' : `${esc(it.bdept)}沒有${it.kind ? (income ? '收入' : '支出') : ''}科目`}</option>
         ${groups.map((g) => `<optgroup label="${esc(g.label)}">${g.items.map(({ x, short }) => `<option value="${x.id}" ${!manual && String(x.id) === it.budgetId ? 'selected' : ''}>${
           esc(short)}（${esc(x.category_code)}）${x.is_income ? '' : `・剩 ${money(remainingFor(x))}`}</option>`).join('')}</optgroup>`).join('')}
+        ${feeOpt}${curOpt}
         <option disabled>──────────</option>
         ${it.bdept === own && !it.showDept ? '<option value="other">用其他部門的預算…</option>' : `<option value="own">改回 ${esc(own)} 的預算</option>`}
         <option value="manual" ${it.manual ? 'selected' : ''}>找不到科目？自己輸入代碼</option>
@@ -1186,7 +1245,7 @@ function itemHtml(it, i) {
   let extra = '';
   if (hasBudget() && (it.showDept || it.bdept !== own)) {
     extra += `<div class="it-bx-row"><label class="it-bx-lab" for="${p}-bdept">預算屬於</label>
-      <select class="input it-bx-in" id="${p}-bdept" data-f="bdept" autocomplete="off">${budgetDepts().map((d) => `<option value="${esc(d)}" ${d === it.bdept ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>
+      <select class="input it-bx-in" id="${p}-bdept" data-f="bdept" autocomplete="off">${formDepts().map((d) => `<option value="${esc(d)}" ${d === it.bdept ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>
       <p class="it-bx-note">用其他單位的預算時選這裡，上面的科目會換成該單位的</p></div>`;
   }
   if (manual) {
@@ -1285,6 +1344,7 @@ function onFormChange(e) {
         drawItems();
       }
     }
+    refreshFee();
   } else if (t.id === 'f-notify') {
     return;
   } else if (t.id === 'f-date-other') {
@@ -1349,7 +1409,10 @@ function onFormInput(e) {
     if (!box || !['code', 'name', 'amount'].includes(f)) return;
     const it = F.items.find((x) => x.uid === Number(box.dataset.uid));
     it[f] = t.value;
-    if (f === 'amount') $(`#it-${it.uid}-amount-warn`).innerHTML = overWarn(it);
+    if (f === 'amount') {
+      const rows = isFeeItem(it) ? F.items.filter(isFeeItem) : [it];
+      rows.forEach((x) => { const w = $(`#it-${x.uid}-amount-warn`); if (w) w.innerHTML = overWarn(x); });
+    }
   }
   S.dirty = true;
   drawSummary();
@@ -1376,6 +1439,10 @@ function validateForm() {
     }
     if (clean(it.name).length > 60 || /[<>]/.test(it.name)) errs.push([$(`${p}-name`), '最多 60 字，不能包含 < 或 >']);
     if (!parseAmount(it.amount)) errs.push([$(`${p}-amount`), '請填 1～10,000,000 的整數金額']);
+  }
+  if (!F.proxyMode && F.fee && feeTotal() > feeAvail()) {
+    const first = F.items.find(isFeeItem);
+    errs.push([$(`#it-${first.uid}-amount`), `超過行政費額度，這學期還可報 ${money(feeAvail())}`]);
   }
   if (/[<>]/.test(F.note)) errs.push([$('#f-note'), '備註不能包含 < 或 >']);
   if (!showErrors(errs)) {

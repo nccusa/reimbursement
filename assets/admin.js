@@ -772,7 +772,7 @@
     { key: 'active', label: '使用中' },
     { key: 'disabled', label: '已停用' },
   ];
-  const POS_ORDER = ['會長', '副會長', '議長', '主席', '主委', '部長', '副議長', '副主席', '副主委', '次長', '議員', '秘書處', '委員', '部員'];
+  const POS_ORDER = ['會長', '副會長', '議長', '主席', '主委', '部長', '副議長', '副主席', '副主委', '秘書長', '次長', '議員', '秘書處', '委員', '部員'];
 
   async function renderUsers() {
     if (!A.users) $('#user-list').innerHTML = loadingHtml;
