@@ -10,7 +10,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
-const SITE_URL = "https://nccusa.github.io/reimbursement/";
+const SITE_URL = "https://nccusa.tw/reimbursement/";
 const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
   auth: { persistSession: false, autoRefreshToken: false },
 });
@@ -689,7 +689,7 @@ async function adminDiscordMatch(req: Request, body: Record<string, unknown>) {
   const s = await loadSettings();
   const guild = String(s.discord_guild_id ?? "");
   if (!/^\d{15,22}$/.test(guild)) throw new AppError("還沒設定 DC 伺服器", 400);
-  const headers = { Authorization: `Bot ${token}`, "User-Agent": "NCCUSA-reimbursement (https://nccusa.github.io, 1)" };
+  const headers = { Authorization: `Bot ${token}`, "User-Agent": "NCCUSA-reimbursement (https://nccusa.tw, 1)" };
   const members: Member[] = [];
   let after = "0";
   for (let page = 0; page < 10; page++) {
