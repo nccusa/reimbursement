@@ -62,6 +62,8 @@ function addDays(s, n) {
 }
 const dow = (s) => parseDay(s).getUTCDay();
 const cutoffOf = (s) => addDays(s, -dow(s)); // 報帳日前一個週日（資料庫 rb_cutoff_date 同一套）
+// 加開的報帳日有自己的登記截止日（資料庫 rb_day_cutoff 同一套）
+const dayCutoff = (d) => S.extra?.get(d)?.cutoff_date || cutoffOf(d);
 function fmtDay(s, withYear = false) {
   if (!s) return '';
   const d = parseDay(s);
@@ -376,6 +378,7 @@ const S = {
   profile: null,
   settings: null,
   paused: new Map(),
+  extra: new Map(), // 加開的報帳日：day → { start_time, end_time, cutoff_date, open_to, reason }
   taken: null,
   budget: null,
   budgetAt: 0,
@@ -405,12 +408,14 @@ function setOnline(ok) {
 
 async function loadPublic() {
   try {
-    const [settings, paused] = await Promise.all([
+    const [settings, paused, extra] = await Promise.all([
       q(sb.from('rb_settings').select('*').eq('id', 1).single()),
       q(sb.from('rb_paused_dates').select('day, reason').order('day')),
+      q(sb.from('rb_extra_dates').select('day, start_time, end_time, cutoff_date, open_to, reason').order('day')).catch(() => []),
     ]);
     S.settings = settings;
     S.paused = new Map((paused || []).map((p) => [p.day, p.reason]));
+    S.extra = new Map((extra || []).map((x) => [x.day, x]));
     $('#header-semester').textContent = settings?.semester_name ? `・${settings.semester_name}` : '';
     setOnline(true);
   } catch (e) {
@@ -458,15 +463,17 @@ function slotDays({ special = false, limit = 10 } = {}) {
   let d = today > s.start_date ? today : s.start_date;
   for (let i = 0; d <= s.end_date && out.length < limit && i < 400; i += 1, d = addDays(d, 1)) {
     const w = dow(d);
+    const x = S.extra.get(d);
     let type = null;
-    if (w === s.regular_day) type = 'regular';
+    if (x && (x.open_to === 'all' || special)) type = 'extra';
+    else if (w === s.regular_day) type = 'regular';
     else if (special && w === s.special_day) type = 'special';
     if (!type) continue;
     const paused = S.paused.get(d) || '';
-    const closed = today > cutoffOf(d);
+    const closed = today > dayCutoff(d);
     out.push({
-      d, type, paused, closed, ok: !paused && !closed,
-      win: type === 'regular' ? [s.regular_start, s.regular_end] : [s.special_start, s.special_end],
+      d, type, paused, closed, ok: !paused && !closed, reason: type === 'extra' ? x.reason || '' : '',
+      win: type === 'extra' ? [x.start_time, x.end_time] : type === 'regular' ? [s.regular_start, s.regular_end] : [s.special_start, s.special_end],
     });
   }
   return out;
@@ -476,10 +483,11 @@ function slotDays({ special = false, limit = 10 } = {}) {
 function staffDay(d) {
   const s = S.settings;
   const w = dow(d);
-  const type = w === s.regular_day ? 'regular' : w === s.special_day ? 'special' : 'other';
+  const x = S.extra.get(d);
+  const type = x ? 'extra' : w === s.regular_day ? 'regular' : w === s.special_day ? 'special' : 'other';
   return {
-    d, type, ok: true, paused: S.paused.get(d) || '', closed: taipeiToday() > cutoffOf(d),
-    win: type === 'special' ? [s.special_start, s.special_end] : [s.regular_start, s.regular_end],
+    d, type, ok: true, paused: S.paused.get(d) || '', closed: taipeiToday() > dayCutoff(d), reason: x ? x.reason || '' : '',
+    win: x ? [x.start_time, x.end_time] : type === 'special' ? [s.special_start, s.special_end] : [s.regular_start, s.regular_end],
   };
 }
 function staffDays(preset) {
@@ -493,7 +501,7 @@ function staffDays(preset) {
   let d = today > s.start_date ? today : s.start_date;
   for (let i = 0; d <= s.end_date && out.length < 11 && i < 120; i += 1, d = addDays(d, 1)) {
     const w = dow(d);
-    if (w === s.regular_day || w === s.special_day) add(d);
+    if (w === s.regular_day || w === s.special_day || S.extra.has(d)) add(d);
   }
   return out.sort((a, b) => a.d.localeCompare(b.d));
 }
@@ -609,6 +617,7 @@ function renderAuthSchedule() {
   const today = taipeiToday();
   const next = slotDays({ limit: 12 }).find((o) => o.ok);
   const paused = [...S.paused].filter(([d]) => d >= today && d <= s.end_date).slice(0, 5);
+  const extra = [...S.extra.values()].filter((x) => x.day >= today && x.day <= s.end_date).slice(0, 5);
   box.innerHTML = `
     <h2 class="text-lg font-bold">${esc(s.semester_name)} 報帳時間</h2>
     <dl class="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2">
@@ -616,7 +625,9 @@ function renderAuthSchedule() {
       <dt class="text-ink-2">例會授權</dt><dd>每週${WEEK[s.special_day]} ${hhmm(s.special_start)}–${hhmm(s.special_end)}<span class="text-ink-2">（經財務部授權）</span></dd>
       <dt class="text-ink-2">登記截止</dt><dd>報帳日前一個週日 23:59</dd>
       <dt class="text-ink-2">學期期間</dt><dd>${fmtDay(s.start_date, true)}–${fmtDay(s.end_date, true)}</dd>
-      ${next ? `<dt class="text-ink-2">下一個報帳日</dt><dd><strong>${fmtDay(next.d)}</strong>・${fmtDay(cutoffOf(next.d))} 23:59 前登記</dd>` : ''}
+      ${extra.length ? `<dt class="text-ink-2">加開報帳</dt><dd>${extra.map((x) => `${fmtDay(x.day)} ${hhmm(x.start_time)}–${hhmm(x.end_time)}${
+        x.reason ? `（${esc(x.reason)}）` : ''}${x.open_to === 'special' ? '・經財務部授權' : ''}`).join('<br>')}</dd>` : ''}
+      ${next ? `<dt class="text-ink-2">下一個報帳日</dt><dd><strong>${fmtDay(next.d)}</strong>・${fmtDay(dayCutoff(next.d))} 23:59 前登記</dd>` : ''}
     </dl>
     ${paused.length ? `<div class="notice-warn"><strong>暫停報帳：</strong>${paused.map(([d, r]) => `${fmtDay(d)}${esc(r)}`).join('、')}</div>` : ''}`;
 }
@@ -839,7 +850,7 @@ const HOME_TABS = [
   { key: 'closed', label: '已取消', match: (r) => ['cancelled', 'void'].includes(r.status) },
   { key: 'all', label: '全部', match: () => true },
 ];
-const canEdit = (r) => r.status === 'returned' || (r.status === 'submitted' && taipeiToday() <= cutoffOf(r.reimbursement_date));
+const canEdit = (r) => r.status === 'returned' || (r.status === 'submitted' && taipeiToday() <= dayCutoff(r.reimbursement_date));
 const canCancel = (r) => ['submitted', 'approved', 'returned'].includes(r.status);
 
 async function renderHome() {
@@ -879,7 +890,7 @@ function drawHomeNext() {
     S.nextBatch = same;
   } else {
     html += `<div class="rounded-ctl border border-line bg-white px-4 py-3"><p>目前沒有要來報帳的單。<span class="text-ink-2">${next
-      ? `下一個可以登記的報帳日是 <strong class="text-ink">${fmtDay(next.d)}</strong>，${fmtDay(cutoffOf(next.d))} 23:59 截止登記。`
+      ? `下一個可以登記的報帳日是 <strong class="text-ink">${fmtDay(next.d)}</strong>，${fmtDay(dayCutoff(next.d))} 23:59 截止登記。`
       : '本學期已經沒有可以登記的報帳日；有急需請直接聯繫財務部。'}</span></p></div>`;
   }
   $('#home-next').innerHTML = html;
@@ -1113,7 +1124,7 @@ function drawDates() {
     const s = S.settings;
     const today = taipeiToday();
     box.innerHTML = `${F.days.map((o) => {
-      const tags = [o.d === today ? '今天' : '', o.type === 'special' ? '例會授權' : '',
+      const tags = [o.d === today ? '今天' : '', o.type === 'special' ? '例會授權' : '', o.type === 'extra' ? '加開' : '',
         o.type !== 'other' && o.paused ? '暫停中' : '', o.type !== 'other' && !o.paused && o.closed && o.d >= today ? '已截止' : ''].filter(Boolean);
       return `<label class="chip"><input type="radio" class="sr-only" name="f-date" id="f-date-${o.d}" value="${o.d}" ${o.d === F.date ? 'checked' : ''}>${fmtDay(o.d)}${tags.map((x) => `・${x}`).join('')}</label>`;
     }).join('')}<span class="inline-flex flex-wrap items-center gap-2"><label class="text-[15px] text-ink-2" for="f-date-other">其他日期</label>
@@ -1127,18 +1138,19 @@ function drawDates() {
     return;
   }
   box.innerHTML = F.days.map((o) => `<label class="chip"${o.ok ? '' : ` title="${esc(o.paused ? `暫停：${o.paused}` : '已截止登記')}"`}>
-      <input type="radio" class="sr-only" name="f-date" id="f-date-${o.d}" value="${o.d}" ${o.d === F.date ? 'checked' : ''} ${o.ok ? '' : 'disabled'}>${fmtDay(o.d)}${o.type === 'regular' ? '' : '・例會授權'}</label>`).join('');
+      <input type="radio" class="sr-only" name="f-date" id="f-date-${o.d}" value="${o.d}" ${o.d === F.date ? 'checked' : ''} ${o.ok ? '' : 'disabled'}>${fmtDay(o.d)}${o.type === 'regular' ? '' : o.type === 'extra' ? '・加開' : '・例會授權'}</label>`).join('');
   drawDateHint();
 }
+const slotLabel = (o) => (o.type === 'extra' ? `加開報帳${o.reason ? `（${o.reason}）` : ''}` : o.type === 'special' ? '例會授權報帳' : '一般報帳');
 function drawDateHint() {
   const o = F.days.find((x) => x.d === F.date);
   if (F.proxyMode) {
-    $('#date-hint').textContent = `${o ? `${fmtDay(o.d)} 用${o.type === 'special' ? '例會授權報帳' : '一般報帳'}時段 ${hhmm(o.win[0])}–${hhmm(o.win[1])}。` : ''}代為登記不受報帳日、截止時間和暫停日限制，標「已截止」「暫停中」的日子也可以選。`;
+    $('#date-hint').textContent = `${o ? `${fmtDay(o.d)} 用${slotLabel(o)}時段 ${hhmm(o.win[0])}–${hhmm(o.win[1])}。` : ''}代為登記不受報帳日、截止時間和暫停日限制，標「已截止」「暫停中」的日子也可以選。`;
     return;
   }
   const off = F.days.filter((x) => !x.ok).map((x) => `${fmtDay(x.d)}${x.paused ? `暫停（${x.paused}）` : '已截止'}`);
   $('#date-hint').textContent = o
-    ? `${o.type === 'regular' ? '一般報帳' : '例會授權報帳'} ${hhmm(o.win[0])}–${hhmm(o.win[1])}・${fmtDay(cutoffOf(o.d))} 23:59 截止登記`
+    ? `${slotLabel(o)} ${hhmm(o.win[0])}–${hhmm(o.win[1])}・${fmtDay(dayCutoff(o.d))} 23:59 截止登記`
     : `每週日 23:59 截止下週的登記。${off.length ? `${off.join('、')}。` : ''}`;
 }
 
@@ -1640,7 +1652,7 @@ async function boot() {
 }
 
 window.RB = {
-  S, F, sb, api, rpc, q, $, $$, esc, money, clean, normCode, isEmail, hhmm, parseAmount, taipeiToday, addDays, dow, cutoffOf,
+  S, F, sb, api, rpc, q, $, $$, esc, money, clean, normCode, isEmail, hhmm, parseAmount, taipeiToday, addDays, dow, cutoffOf, dayCutoff,
   fmtDay, fmtTime, toMin, fromMin, kindLabel, titleOf, totalsText, loadingHtml, emptyHtml, validPositions,
   errText, toast, setFieldError, clearErrors, formAlert, showErrors, withBusy, modal, openSheet, tabsHtml, bindTabs,
   perm, isStaff, isAdmin, showView, go, route, ensureBudget, budgetById, budgetDepts, defaultBDept, slotDays, carryList, carryHtml,

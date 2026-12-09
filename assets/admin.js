@@ -1554,12 +1554,14 @@
   }
 
   async function renderSettings() {
-    const [s, paused] = await Promise.all([
+    const [s, paused, extra] = await Promise.all([
       q(sb.from('rb_settings').select('*').eq('id', 1).single()),
       q(sb.from('rb_paused_dates').select('day, reason').order('day')),
+      q(sb.from('rb_extra_dates').select('day, start_time, end_time, cutoff_date, open_to, reason').order('day')),
     ]);
     S.settings = s;
     S.paused = new Map((paused || []).map((p) => [p.day, p.reason]));
+    S.extra = new Map((extra || []).map((x) => [x.day, x]));
     const set = (id, v) => { $(`#${id}`).value = v ?? ''; };
     const dayOpts = WEEK.map((w, i) => `<option value="${i}">週${w}</option>`).join('');
     $('#set-regular-day').innerHTML = dayOpts;
@@ -1591,6 +1593,105 @@
     $('#settings-status').textContent = '修改後記得儲存';
     clearErrors($('#form-settings'));
     drawPaused();
+    drawExtra();
+    $('#extra-day').min = s.start_date;
+    $('#extra-day').max = s.end_date;
+  }
+
+  // ---------- 加開報帳日 ----------
+  const OPEN_LABEL = { all: '所有人都能登記', special: '只有可登記例會授權日的人' };
+  function drawExtra() {
+    const today = taipeiToday();
+    const list = [...S.extra.values()].sort((a, b) => a.day.localeCompare(b.day));
+    $('#extra-list').innerHTML = list.length ? list.map((x) => {
+      const past = x.day < today;
+      const closed = !past && today > x.cutoff_date;
+      return `<li class="flex flex-wrap items-center justify-between gap-3 py-2">
+        <span class="${past ? 'text-ink-2' : ''}"><strong class="${past ? 'font-normal' : ''}">${fmtDay(x.day, true)} ${hhmm(x.start_time)}–${hhmm(x.end_time)}</strong>${
+          x.reason ? `・${esc(x.reason)}` : ''}<br><span class="text-[15px] text-ink-2">${OPEN_LABEL[x.open_to] || ''}・${fmtDay(x.cutoff_date)} 23:59 截止登記${
+          past ? '（已過）' : closed ? '（已截止登記）' : ''}${S.paused.has(x.day) ? '・這天也在暫停名單，目前還是暫停' : ''}</span></span>
+        <button type="button" class="btn-ghost btn-sm" data-action="extra-remove" data-day="${x.day}" aria-label="移除 ${fmtDay(x.day)} 的加開報帳">移除</button></li>`;
+    }).join('') : '<li class="py-3 text-ink-2">目前沒有加開的報帳日。</li>';
+  }
+
+  // 選了報帳日：帶入一般報帳的時段，截止日預設前一個週日（已經過了就改前一天，再不行就今天）
+  function onExtraDay() {
+    const d = $('#extra-day').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    const s = S.settings;
+    if (!$('#extra-start').value) $('#extra-start').value = hhmm(s.regular_start);
+    if (!$('#extra-end').value) $('#extra-end').value = hhmm(s.regular_end);
+    const today = taipeiToday();
+    let c = RB.cutoffOf(d);
+    if (c < today) c = RB.addDays(d, -1);
+    if (c < today) c = d;
+    $('#extra-cutoff').value = c;
+    $('#extra-cutoff').max = d;
+  }
+
+  async function onExtraSubmit(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    clearErrors(form);
+    const s = S.settings;
+    const today = taipeiToday();
+    const day = $('#extra-day').value;
+    const start = $('#extra-start').value;
+    const end = $('#extra-end').value;
+    const cutoff = $('#extra-cutoff').value;
+    const openTo = $('#extra-open').value === 'special' ? 'special' : 'all';
+    const reason = clean($('#extra-reason').value);
+    const errs = [];
+    if (!day) errs.push([$('#extra-day'), '請選擇報帳日']);
+    else if (day < s.start_date || day > s.end_date) errs.push([$('#extra-day'), `要在本學期（${fmtDay(s.start_date)}～${fmtDay(s.end_date)}）之內`]);
+    else if (day < today) errs.push([$('#extra-day'), '不能選已經過去的日子']);
+    else if (S.extra.has(day)) errs.push([$('#extra-day'), '這一天已經加開過了；要改時段請先移除再新增']);
+    if (!start) errs.push([$('#extra-start'), '請填開始時間']);
+    if (!end) errs.push([$('#extra-end'), '請填結束時間']);
+    else if (start && end <= start) errs.push([$('#extra-end'), '結束時間要晚於開始時間']);
+    if (!cutoff) errs.push([$('#extra-cutoff'), '請選登記截止日']);
+    else if (day && cutoff > day) errs.push([$('#extra-cutoff'), '截止日不能晚於報帳日']);
+    else if (cutoff < today) errs.push([$('#extra-cutoff'), '截止日已經過了，成員會選不到這一天']);
+    if (reason.length > 40 || /[<>]/.test(reason)) errs.push([$('#extra-reason'), '說明最多 40 字，不能包含 < 或 >']);
+    if (!showErrors(errs)) return;
+    await withBusy(form.querySelector('[type=submit]'), async () => {
+      try {
+        await q(sb.from('rb_extra_dates').insert({ day, start_time: start, end_time: end, cutoff_date: cutoff, open_to: openTo, reason }).select('day'));
+      } catch (err) {
+        setFieldError($('#extra-day'), /重複|duplicate/.test(errText(err)) ? '這一天已經加開過了' : errText(err));
+        return;
+      }
+      S.extra.set(day, { day, start_time: start, end_time: end, cutoff_date: cutoff, open_to: openTo, reason });
+      toast(`已加開 ${fmtDay(day)} ${start}–${end}，${fmtDay(cutoff)} 23:59 截止登記${S.paused.has(day) ? '；這天也在暫停名單，要開放請移除暫停' : ''}`,
+        S.paused.has(day) ? 'warn' : 'ok');
+      form.reset();
+      drawExtra();
+      RB.loadPublic();
+    });
+  }
+
+  async function extraRemove(el) {
+    const day = el.dataset.day;
+    await loadRecords(true).catch(() => {});
+    const n = (A.records || []).filter((r) => r.reimbursement_date === day && ['submitted', 'approved', 'returned'].includes(r.status)).length;
+    if (n) {
+      const ok = await modal({
+        title: `移除 ${fmtDay(day)} 的加開報帳？`,
+        body: `<p>那天已經有 ${n} 筆登記。移除後登記會保留，但成員不能再選這一天，也不能自己修改；請另外通知申請人，或在後台幫他們更正日期。</p>`,
+        submitLabel: '移除', submitKind: 'danger',
+      });
+      if (!ok) return;
+    }
+    await withBusy(el, async () => {
+      try {
+        await q(sb.from('rb_extra_dates').delete().eq('day', day));
+        S.extra.delete(day);
+        drawExtra();
+        toast(`已移除 ${fmtDay(day)} 的加開報帳`);
+        $('#extra-day').focus();
+        RB.loadPublic();
+      } catch (err) { toast(errText(err), 'error'); }
+    });
   }
 
   function drawPaused() {
@@ -1893,6 +1994,8 @@
     $('#form-settings').addEventListener('submit', onSettingsSubmit);
     $('#form-settings').addEventListener('input', () => { $('#settings-status').textContent = '有還沒儲存的修改'; });
     $('#form-paused').addEventListener('submit', onPausedSubmit);
+    $('#form-extra').addEventListener('submit', onExtraSubmit);
+    $('#extra-day').addEventListener('change', onExtraDay);
     $('#admin-menu-list').addEventListener('click', (e) => { if (e.target.closest('a')) $('#dlg-menu').close(); });
   }
 
@@ -1952,6 +2055,7 @@
     'budget-add': () => budgetAdd(),
     'budget-edit': (el) => budgetEdit(el),
     'paused-remove': (el) => pausedRemove(el),
+    'extra-remove': (el) => extraRemove(el),
     'retry-failed': (el) => retryFailed(el),
     'send-test': () => sendTest(),
   };

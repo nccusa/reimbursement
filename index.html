@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/app.css?v=202612081515" />
+  <link rel="stylesheet" href="assets/app.css?v=202612091703" />
   <script>try{var t=new URLSearchParams(location.search).get('theme')||localStorage.getItem('rb-theme');if(t&&/^(navy|green|lime|dark)$/.test(t)){document.documentElement.dataset.theme=t;localStorage.setItem('rb-theme',t);}}catch(e){}</script>
 </head>
 <body class="min-h-screen flex flex-col font-sans antialiased">
@@ -382,7 +382,7 @@
 
       <!-- ============ 後台：設定 ============ -->
       <section id="view-admin-settings" hidden>
-        <div class="page-head"><div><h1>設定</h1><p class="page-meta">學期、報帳時段、暫停日、通知、預算期別</p></div></div>
+        <div class="page-head"><div><h1>設定</h1><p class="page-meta">學期、報帳時段、暫停日、加開報帳日、通知、預算期別</p></div></div>
         <div class="space-y-6">
           <div class="card card-pad space-y-4">
             <h2 class="text-xl font-bold">暫停報帳的日期</h2>
@@ -399,6 +399,43 @@
               <button type="submit" class="btn-secondary">加入</button>
             </form>
             <ul id="paused-list" class="divide-y divide-line"></ul>
+          </div>
+
+          <div class="card card-pad space-y-4">
+            <h2 class="text-xl font-bold">加開報帳日</h2>
+            <p class="text-ink-2">平常的報帳日以外，臨時多開一天（例如期末加開、活動結束後集中報帳），或改某一天的時段。加入後成員登記時就選得到；同一天如果也在暫停名單裡，還是暫停。</p>
+            <form id="form-extra" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 items-start" novalidate>
+              <div>
+                <label class="label" for="extra-day">報帳日</label>
+                <input class="input" id="extra-day" type="date" autocomplete="off" required />
+              </div>
+              <div>
+                <label class="label" for="extra-start">開始時間</label>
+                <input class="input" id="extra-start" type="time" step="300" autocomplete="off" required />
+              </div>
+              <div>
+                <label class="label" for="extra-end">結束時間</label>
+                <input class="input" id="extra-end" type="time" step="300" autocomplete="off" required />
+              </div>
+              <div>
+                <label class="label" for="extra-cutoff">登記截止日（當天 23:59）</label>
+                <input class="input" id="extra-cutoff" type="date" autocomplete="off" required aria-describedby="extra-cutoff-hint" />
+                <p class="hint" id="extra-cutoff-hint">選好報帳日會自動帶入：平常是前一個週日，來不及的話是前一天。</p>
+              </div>
+              <div>
+                <label class="label" for="extra-open">誰可以登記</label>
+                <select class="input" id="extra-open" autocomplete="off">
+                  <option value="all">所有人</option>
+                  <option value="special">只有可登記例會授權日的人</option>
+                </select>
+              </div>
+              <div>
+                <label class="label" for="extra-reason">說明（選填）</label>
+                <input class="input" id="extra-reason" maxlength="40" placeholder="例如：期末加開" autocomplete="off" />
+              </div>
+              <div class="sm:col-span-2 lg:col-span-3"><button type="submit" class="btn-secondary">新增報帳日</button></div>
+            </form>
+            <ul id="extra-list" class="divide-y divide-line"></ul>
           </div>
 
           <form id="form-settings" class="space-y-6" novalidate>
@@ -590,10 +627,10 @@
   <div id="toast-region" class="fixed bottom-24 sm:bottom-6 right-4 left-4 sm:left-auto z-[60] flex flex-col gap-2 sm:w-[420px]" role="status" aria-live="polite"></div>
   <div id="print-area"></div>
 
-  <script src="assets/vendor/supabase.js?v=202612081515"></script>
-  <script src="assets/app.js?v=202612081515"></script>
-  <script src="assets/forms.js?v=202612081515"></script>
-  <script src="assets/xlsx-lite.js?v=202612081515"></script>
-  <script src="assets/admin.js?v=202612081515"></script>
+  <script src="assets/vendor/supabase.js?v=202612091703"></script>
+  <script src="assets/app.js?v=202612091703"></script>
+  <script src="assets/forms.js?v=202612091703"></script>
+  <script src="assets/xlsx-lite.js?v=202612091703"></script>
+  <script src="assets/admin.js?v=202612091703"></script>
 </body>
 </html>

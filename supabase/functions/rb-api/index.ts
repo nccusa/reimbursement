@@ -593,7 +593,11 @@ async function buildReminder(day: string, s: Settings) {
   const byId = new Map((profs ?? []).map((p) => [p.id as string, p as { full_name: string; discord_id: string | null }]));
   const dow = new Date(`${day}T00:00:00Z`).getUTCDay();
   const special = Number(s.special_day) === dow && Number(s.regular_day) !== dow;
-  const win = `${hhmm5(special ? s.special_start : s.regular_start)}–${hhmm5(special ? s.special_end : s.regular_end)}`;
+  // 加開的報帳日用自己的時段
+  const { data: extra } = await db.from("rb_extra_dates").select("start_time, end_time").eq("day", day).maybeSingle();
+  const win = extra
+    ? `${hhmm5(extra.start_time)}–${hhmm5(extra.end_time)}`
+    : `${hhmm5(special ? s.special_start : s.regular_start)}–${hhmm5(special ? s.special_end : s.regular_end)}`;
   const lines: string[] = [];
   const preview: string[] = [];
   const mentions: string[] = [];
