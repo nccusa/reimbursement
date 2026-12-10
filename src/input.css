@@ -99,7 +99,7 @@ body.auth-bg::before {
   pointer-events: none;
   background:
     linear-gradient(rgb(var(--c-canvas) / var(--auth-bg-veil, .35)), rgb(var(--c-canvas) / var(--auth-bg-veil, .35))),
-    url("img/login-bg.webp") center / cover no-repeat;
+    url("img/login-bg.webp?v=2") center / cover no-repeat;
 }
 body.auth-bg .auth-intro {
   background: rgb(var(--c-canvas) / .88);
@@ -112,7 +112,7 @@ body.auth-bg .auth-intro {
   body.auth-bg::before {
     background:
       linear-gradient(rgb(var(--c-canvas) / var(--auth-bg-veil, .35)), rgb(var(--c-canvas) / var(--auth-bg-veil, .35))),
-      url("img/login-bg-m.webp") center / cover no-repeat;
+      url("img/login-bg-m.webp?v=2") center / cover no-repeat;
   }
 }
 
