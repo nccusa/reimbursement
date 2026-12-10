@@ -561,6 +561,7 @@ function showView(name, title) {
     el.classList.toggle('max-w-6xl', !wide);
     el.classList.toggle('max-w-[1680px]', wide);
   }
+  document.body.classList.toggle('auth-bg', name === 'auth');   // 登入／註冊頁才有背景圖
   $('#admin-rail').classList.toggle('lg:block', admin);
   $('#admin-mobile-nav').hidden = !admin;
   renderHeader(name);

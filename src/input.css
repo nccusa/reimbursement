@@ -89,6 +89,33 @@ h1, h2, h3 { line-height: 1.25; letter-spacing: -0.01em; font-family: var(--font
 }
 [id] { scroll-margin-top: 80px; }
 
+/* 登入／註冊頁的背景圖（2026-12-10 起，圖檔已先模糊處理）：上面蓋一層淡淡的底色（--auth-bg-veil），
+   標題和說明文字放在半透明底板上，字才看得清楚；深色主題會自動換深色。手機用直式裁切的小圖。 */
+body.auth-bg::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(rgb(var(--c-canvas) / var(--auth-bg-veil, .35)), rgb(var(--c-canvas) / var(--auth-bg-veil, .35))),
+    url("img/login-bg.webp") center / cover no-repeat;
+}
+body.auth-bg .auth-intro {
+  background: rgb(var(--c-canvas) / .88);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  border-radius: 16px;
+  padding: 20px 24px;
+}
+@media (max-width: 640px) and (orientation: portrait) {
+  body.auth-bg::before {
+    background:
+      linear-gradient(rgb(var(--c-canvas) / var(--auth-bg-veil, .35)), rgb(var(--c-canvas) / var(--auth-bg-veil, .35))),
+      url("img/login-bg-m.webp") center / cover no-repeat;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: .01ms !important;
