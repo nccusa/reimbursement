@@ -89,7 +89,7 @@ h1, h2, h3 { line-height: 1.25; letter-spacing: -0.01em; font-family: var(--font
 }
 [id] { scroll-margin-top: 80px; }
 
-/* 登入／註冊頁的背景圖（2026-12-10 起，圖檔已先模糊處理）：上面蓋一層淡淡的底色（--auth-bg-veil），
+/* 登入／註冊頁的背景圖（2026-12-10 起，不模糊）：上面蓋一層淡淡的底色（--auth-bg-veil），
    標題和說明文字放在半透明底板上，字才看得清楚；深色主題會自動換深色。手機用直式裁切的小圖。 */
 body.auth-bg::before {
   content: "";
