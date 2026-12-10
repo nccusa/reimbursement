@@ -12,6 +12,11 @@ const AUTH_KEY = 'nccusa-reimbursement-auth';
 const PUBLIC_FLAG = 'rb-public-computer';
 const FINANCE_MAIL = 'nccusafd@gmail.com';
 const IDLE_LIMIT_MS = 30 * 60 * 1000;
+// 「用 Google 登入」（2026-12-10 起試用，說明見 assets/google-login.js）
+// 用戶端編號是 Google Cloud「NCCUSA Cadre Login」的網頁用戶端，公開資訊、不是密碼。
+// GOOGLE_PILOT = true：只有網址加過 ?google=1 的裝置看得到按鈕；測好改成 false 就給所有人用。
+const GOOGLE_CLIENT_ID = '1022079593950-e914avq2iv5u5a687ira7oa6s7a2e2kg.apps.googleusercontent.com';
+const GOOGLE_PILOT = true;
 
 const DEPARTMENTS = ['會長', '副會長', '研學會', '秘書部', '財務部', '公關部', '權益部', '活動部', '學術部', '社團部', '國際事務部', '會計單位', '選委會', '學生議會', '評委會'];
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
@@ -638,6 +643,7 @@ function renderAuth(mode = 'login') {
   $('#auth-login').hidden = mode !== 'login';
   $('#auth-register').hidden = mode !== 'register';
   $('#auth-waiting').hidden = !['waiting', 'missing'].includes(mode);
+  if (mode === 'login') refreshGoogleLogin();
   if (mode === 'register') {
     const sel = $('#reg-department');
     if (!sel.options.length) {
@@ -703,6 +709,37 @@ async function onLogin(e) {
     S.lastActive = Date.now();
     try { await loadProfile(); } catch (err) { toast(errText(err), 'error'); }
     go('#/');
+  });
+}
+
+// 「用 Google 登入」按鈕。勾「這是會辦或公用電腦」時不顯示：
+// 用 Google 登入後就算登出報帳系統，那台電腦的瀏覽器還是登入著他的 Google，下一個人可能一鍵就登入成他。
+function refreshGoogleLogin() {
+  const G = window.NccusaGoogleLogin;
+  const o = { box: $('#login-google'), or: $('#login-google-or'), note: $('#login-google-note') };
+  if (!G || !o.box) return;
+  if (!G.enabled(GOOGLE_CLIENT_ID, GOOGLE_PILOT)) { G.hide(o); return; }
+  if ($('#login-public').checked) {
+    G.hide(o);
+    o.note.textContent = '公用電腦請用信箱和密碼登入：用 Google 登入的話，登出報帳系統後，這台電腦的瀏覽器還是登入著你的 Google 帳號。';
+    o.note.hidden = false;
+    return;
+  }
+  G.mount({
+    ...o,
+    sb,
+    clientId: GOOGLE_CLIENT_ID,
+    contact: FINANCE_MAIL,
+    before: () => setPublic(false),
+    onDone: async (session) => {
+      clearErrors($('#form-login'));
+      S.session = session;
+      S.profile = null;
+      S.lastActive = Date.now();
+      try { await loadProfile(); } catch (err) { toast(errText(err), 'error'); }
+      go('#/');
+    },
+    onError: (msg) => formAlert($('#form-login'), msg),
   });
 }
 
@@ -1609,6 +1646,7 @@ function bindStatic() {
   });
   for (const d of $$('dialog')) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
   $('#form-login').addEventListener('submit', onLogin);
+  $('#login-public').addEventListener('change', refreshGoogleLogin);
   $('#form-register').addEventListener('submit', onRegister);
   $('#reg-department').addEventListener('change', drawPositions);
   $('#form-record').addEventListener('submit', onSubmitRecord);

@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/app.css?v=202612091703" />
+  <link rel="stylesheet" href="assets/app.css?v=202612100735" />
   <script>try{var t=new URLSearchParams(location.search).get('theme')||localStorage.getItem('rb-theme');if(t&&/^(navy|green|lime|dark)$/.test(t)){document.documentElement.dataset.theme=t;localStorage.setItem('rb-theme',t);}}catch(e){}</script>
 </head>
 <body class="min-h-screen flex flex-col font-sans antialiased">
@@ -58,6 +58,10 @@
             <!-- 登入 -->
             <div id="auth-login">
               <h2 class="text-xl font-bold mb-4">登入</h2>
+              <!-- 「用 Google 登入」（試用中，開關在 app.js 的 GOOGLE_CLIENT_ID／GOOGLE_PILOT；沒開就完全不出現） -->
+              <div id="login-google" class="g-login" hidden></div>
+              <p id="login-google-note" class="g-note" hidden></p>
+              <div id="login-google-or" class="g-or" hidden>或用信箱和密碼登入</div>
               <form id="form-login" class="space-y-4" novalidate>
                 <div>
                   <label class="label" for="login-email">常用信箱</label>
@@ -627,10 +631,11 @@
   <div id="toast-region" class="fixed bottom-24 sm:bottom-6 right-4 left-4 sm:left-auto z-[60] flex flex-col gap-2 sm:w-[420px]" role="status" aria-live="polite"></div>
   <div id="print-area"></div>
 
-  <script src="assets/vendor/supabase.js?v=202612091703"></script>
-  <script src="assets/app.js?v=202612091703"></script>
-  <script src="assets/forms.js?v=202612091703"></script>
-  <script src="assets/xlsx-lite.js?v=202612091703"></script>
-  <script src="assets/admin.js?v=202612091703"></script>
+  <script src="assets/vendor/supabase.js?v=202612100735"></script>
+  <script src="assets/google-login.js?v=202612100735"></script>
+  <script src="assets/app.js?v=202612100735"></script>
+  <script src="assets/forms.js?v=202612100735"></script>
+  <script src="assets/xlsx-lite.js?v=202612100735"></script>
+  <script src="assets/admin.js?v=202612100735"></script>
 </body>
 </html>
