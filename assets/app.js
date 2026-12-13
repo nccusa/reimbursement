@@ -16,7 +16,7 @@ const IDLE_LIMIT_MS = 30 * 60 * 1000;
 // 用戶端編號是 Google Cloud「NCCUSA Cadre Login」的網頁用戶端，公開資訊、不是密碼。
 // GOOGLE_PILOT = true：只有網址加過 ?google=1 的裝置看得到按鈕；測好改成 false 就給所有人用。
 const GOOGLE_CLIENT_ID = '1022079593950-e914avq2iv5u5a687ira7oa6s7a2e2kg.apps.googleusercontent.com';
-const GOOGLE_PILOT = true;
+const GOOGLE_PILOT = false;   // 2026-12-13 開放給所有人（Google 那邊發布成正式版之後才合併）
 
 const DEPARTMENTS = ['會長', '副會長', '研學會', '秘書部', '財務部', '公關部', '權益部', '活動部', '學術部', '社團部', '國際事務部', '會計單位', '選委會', '學生議會', '評委會'];
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
