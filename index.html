@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/app.css?v=202612231526" />
+  <link rel="stylesheet" href="assets/app.css?v=202612231649" />
   <script>try{var t=new URLSearchParams(location.search).get('theme')||localStorage.getItem('rb-theme');if(t&&/^(navy|green|lime|dark)$/.test(t)){document.documentElement.dataset.theme=t;localStorage.setItem('rb-theme',t);}}catch(e){}</script>
 </head>
 <body class="min-h-screen flex flex-col font-sans antialiased">
@@ -368,23 +368,37 @@
         <div class="page-head">
           <div><h1>預算科目</h1><p class="page-meta" id="budget-sub"></p></div>
           <div class="page-actions" id="budget-actions">
+            <button type="button" class="btn-secondary btn-sm" data-action="ledger-add">補登支出／收入</button>
             <button type="button" class="btn-secondary btn-sm" data-action="budget-add">新增科目</button>
             <button type="button" class="btn-secondary btn-sm" data-action="budget-ledger">更新對帳金額</button>
             <button type="button" class="btn-primary btn-sm" data-action="budget-import">上傳預算書</button>
           </div>
         </div>
+        <div id="budget-tabs" class="dept-tabs" role="group" aria-label="選部門"></div>
         <div id="budget-stats" class="segbar"></div>
-        <div class="toolbar">
-          <div><label class="sr-only" for="budget-dept">部門</label><select class="input" id="budget-dept" autocomplete="off"></select></div>
+        <div id="budget-views" class="segbar" role="tablist" aria-label="切換科目餘額和變動明細" hidden></div>
+        <div class="toolbar" id="budget-toolbar">
           <div class="tb-grow max-w-md"><label class="sr-only" for="budget-search">搜尋</label><input class="input" id="budget-search" type="search" placeholder="搜尋科目名稱或代碼" autocomplete="off" /></div>
-          <div><label class="sr-only" for="budget-filter">顯示</label><select class="input" id="budget-filter" autocomplete="off">
+          <div id="budget-filter-box"><label class="sr-only" for="budget-filter">顯示</label><select class="input" id="budget-filter" autocomplete="off">
             <option value="all">全部科目</option>
             <option value="low">剩不到 20% 或已超支</option>
             <option value="used">有使用紀錄的</option>
           </select></div>
         </div>
         <div id="budget-list"></div>
-        <p class="hint">代碼第 2 格是 R 的是收入科目（總預算書原本就這樣編）。</p>
+        <p class="hint">代碼第 2 格是 R 的是收入科目（總預算書原本就這樣編）。「審核中」是已經登記、還沒核銷的報帳，通過並完成後才會扣。</p>
+      </section>
+
+      <!-- ============ 部長：自己部門的預算（唯讀） ============ -->
+      <section id="view-dept" hidden>
+        <div class="page-head">
+          <div><h1 id="dept-title">部門預算</h1><p class="page-meta" id="dept-sub"></p></div>
+          <div class="page-actions"><a class="btn-secondary btn-sm" href="#/">回到我的報帳</a></div>
+        </div>
+        <div id="dept-stats" class="segbar"></div>
+        <div id="dept-views" class="segbar" role="tablist" aria-label="切換科目餘額和變動明細" hidden></div>
+        <div id="dept-list"></div>
+        <p class="hint">「審核中」是已經登記、還沒核銷的報帳，通過並完成後才會扣。</p>
       </section>
 
       <!-- ============ 後台：設定 ============ -->
@@ -634,11 +648,11 @@
   <div id="toast-region" class="fixed bottom-24 sm:bottom-6 right-4 left-4 sm:left-auto z-[60] flex flex-col gap-2 sm:w-[420px]" role="status" aria-live="polite"></div>
   <div id="print-area"></div>
 
-  <script src="assets/vendor/supabase.js?v=202612231526"></script>
-  <script src="assets/google-login.js?v=202612231526"></script>
-  <script src="assets/app.js?v=202612231526"></script>
-  <script src="assets/forms.js?v=202612231526"></script>
-  <script src="assets/xlsx-lite.js?v=202612231526"></script>
-  <script src="assets/admin.js?v=202612231526"></script>
+  <script src="assets/vendor/supabase.js?v=202612231649"></script>
+  <script src="assets/google-login.js?v=202612231649"></script>
+  <script src="assets/app.js?v=202612231649"></script>
+  <script src="assets/forms.js?v=202612231649"></script>
+  <script src="assets/xlsx-lite.js?v=202612231649"></script>
+  <script src="assets/admin.js?v=202612231649"></script>
 </body>
 </html>

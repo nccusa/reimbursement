@@ -47,6 +47,9 @@
 [data-theme="lime"] .option-card:has(input:checked) { border-color: rgb(var(--c-brand-on)); }
 [data-theme="lime"] .link-btn { text-decoration-color: rgb(var(--c-brand)); }
 [data-theme="dark"] .tag-submitted, [data-theme="dark"] .tag-pending { background: #3b2f0e; color: #fcd679; }
+[data-theme="dark"] .pend-row, [data-theme="dark"] .pend-head, [data-theme="dark"] .pend-block { background: #2a2210; color: #ffe7a6; }
+[data-theme="dark"] .pend-text { color: #fcd679; }
+[data-theme="dark"] .pend-row .st, [data-theme="dark"] .pend-block .st { color: #fcd679; }
 [data-theme="dark"] .tag-approved { background: #10284a; color: #9cc7ff; }
 [data-theme="dark"] .tag-returned { background: #3d1418; color: #ffb3b3; }
 [data-theme="dark"] .tag-done, [data-theme="dark"] .tag-active { background: #0f3320; color: #8ee3ad; }
@@ -175,6 +178,9 @@ dialog::backdrop { background: rgba(19, 28, 46, 0.55); }
   }
   .chip:has(input:disabled) { @apply cursor-not-allowed bg-neutral-100 text-neutral-500 border-neutral-200 hover:border-neutral-200; }
   .chip:has(input:focus-visible) { outline: 2px solid rgb(var(--c-brand)); outline-offset: 2px; }
+  /* 預算頁上方的部門按鈕：電腦換行排，手機橫向捲動 */
+  .dept-tabs { @apply flex flex-nowrap gap-2 overflow-x-auto pb-1 -mx-1 px-1 sm:flex-wrap sm:overflow-visible; scrollbar-width: thin; }
+  .dept-tabs .chip { @apply min-h-[40px] px-3.5 text-[15px]; }
 
   /* 大選項卡（報帳類型、日期） */
   .option-card {
@@ -364,6 +370,10 @@ dialog::backdrop { background: rgba(19, 28, 46, 0.55); }
   .st { @apply inline-flex items-center gap-1.5 whitespace-nowrap text-[14px] font-semibold; }
   .st::before { content: ""; @apply inline-block w-2 h-2 rounded-full; }
   .st-submitted::before { background: #d97706; } .st-submitted { color: #92400e; }
+  /* 變動明細：審核中（還沒扣）的用琥珀色，和已核銷分開 */
+  .pend-row, .pend-block { background: #fffbeb; color: #78350f; }
+  .pend-head { background: #fef3c7; color: #78350f; font-weight: 600; }
+  .pend-text { color: #92400e; font-weight: 600; }
   .st-approved::before { background: #2563eb; } .st-approved { color: #1e40af; }
   .st-returned::before { background: #dc2626; } .st-returned { color: #991b1b; }
   .st-done::before { background: #16a34a; } .st-done { color: #166534; }

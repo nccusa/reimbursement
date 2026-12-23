@@ -16,7 +16,7 @@
     visible: [], selected: new Set(),
     recTab: null, recLimit: 200, filters: { search: '', date: '', dept: '', kind: '' },
     dayDate: '', daySearch: '', userTab: 'pending', userSearch: '', mailTab: 'all',
-    budget: { dept: '', search: '', mode: 'all' },
+    budget: { dept: '', search: '', mode: 'all', view: 'items' }, act: {}, deptView: 'items',
   };
 
   const ICON = {
@@ -1024,28 +1024,51 @@
 
   /* ---------------- 預算 ---------------- */
 
+  /* ---------------- 預算：部門按鈕、科目餘額、變動明細 ---------------- */
+  // 預算頁和部長的「部門預算」頁共用；root 是畫面上的區塊前綴（budget／dept）
+  const VIEWS_BUDGET = [{ key: 'items', label: '科目餘額' }, { key: 'log', label: '變動明細' }];
+
   async function renderBudget() {
     $('#budget-actions').hidden = !perm('budget');
     if (!S.budget) $('#budget-list').innerHTML = loadingHtml;
+    A.act = {};
     await RB.ensureBudget(true);
     const list = S.budget || [];
     const before = sum(list.filter((b) => !b.is_income), (b) => b.used_before);
     $('#budget-sub').textContent = `預算期別 ${S.settings?.budget_period || '—'}・${list.length} 個科目・金額跟著報帳即時更新${
       before ? `・已核銷含對帳 Excel 紀錄 ${money(before)}` : ''}`;
     if (A.budget.dept && !RB.budgetDepts().includes(A.budget.dept)) A.budget.dept = '';
-    $('#budget-dept').innerHTML = `<option value="">全部部門</option>${RB.budgetDepts().map((d) => `<option ${d === A.budget.dept ? 'selected' : ''}>${esc(d)}</option>`).join('')}`;
     $('#budget-search').value = A.budget.search;
     $('#budget-filter').value = A.budget.mode;
     drawBudget();
   }
 
+  function drawBudgetTabs() {
+    const depts = RB.budgetDepts();
+    const cur = A.budget.dept;
+    $('#budget-tabs').innerHTML = ['', ...depts].map((d) => `<button type="button" class="chip shrink-0" data-action="budget-dept" data-dept="${esc(d)}" aria-pressed="${d === cur}">${
+      d ? esc(d) : '總覽'}</button>`).join('');
+  }
+
   function drawBudget() {
+    drawBudgetTabs();
+    const dept = A.budget.dept;
     const f = A.budget;
     const s = clean(f.search).toLowerCase();
-    let rows = (S.budget || []).filter((b) => (!f.dept || b.department === f.dept)
-      && (!s || b.name.toLowerCase().includes(s) || b.category_code.toLowerCase().includes(s)));
-    const exp = rows.filter((b) => !b.is_income);
-    const inc = rows.filter((b) => b.is_income);
+    const all = S.budget || [];
+    $('#budget-toolbar').hidden = Boolean(dept) && A.budget.view === 'log';
+    $('#budget-filter-box').hidden = !dept && !s;
+    if (!all.length) {
+      $('#budget-stats').innerHTML = '';
+      $('#budget-views').hidden = true;
+      $('#budget-list').innerHTML = emptyHtml('這個預算期別還沒有科目，按右上角「上傳預算書」匯入。');
+      return;
+    }
+    if (dept) { drawDeptBudget('budget', dept, { readOnly: false }); return; }
+    // 總覽：各部門的合計；有輸入搜尋時改列出符合的科目
+    $('#budget-views').hidden = true;
+    const exp = all.filter((b) => !b.is_income);
+    const inc = all.filter((b) => b.is_income);
     $('#budget-stats').innerHTML = staticSegs([
       { label: '支出預算', value: money(sum(exp, (b) => b.budget_amount)), sub: `${exp.length} 個科目` },
       { label: '已核銷', value: money(sum(exp, (b) => b.used)) },
@@ -1053,42 +1076,287 @@
       { label: '剩餘', value: money(sum(exp, (b) => b.remaining)) },
       { label: '預估收入', value: money(sum(inc, (b) => b.budget_amount)), sub: `已入帳 ${money(sum(inc, (b) => b.used))}` },
     ]);
-    if (f.mode === 'low') rows = rows.filter((b) => !b.is_income && (Number(b.remaining) < 0 || (Number(b.budget_amount) > 0 && Number(b.remaining) / Number(b.budget_amount) < 0.2)));
-    else if (f.mode === 'used') rows = rows.filter((b) => Number(b.used) || Number(b.pending));
-    const list = $('#budget-list');
-    if (!rows.length) { list.innerHTML = emptyHtml((S.budget || []).length ? '沒有符合的科目。' : '這個預算期別還沒有科目，按右上角「上傳預算書」匯入。'); return; }
-    const edit = perm('budget');
+    if (s) {
+      const rows = filterItems(all.filter((b) => b.name.toLowerCase().includes(s) || b.category_code.toLowerCase().includes(s)));
+      $('#budget-list').innerHTML = rows.length ? itemsTable(rows, { edit: perm('budget'), groupByDept: true }) : emptyHtml('沒有符合的科目。');
+      return;
+    }
+    const groups = groupBy(exp, (b) => b.department);
+    const pct = (g) => { const bud = sum(g.items, (b) => b.budget_amount); return bud > 0 ? Math.round(((bud - sum(g.items, (b) => b.remaining)) / bud) * 100) : 0; };
+    const over = (g) => sum(g.items, (b) => b.remaining) < 0;
+    const btn = (g, cls = '') => `<button type="button" class="link-btn ${cls}" data-action="budget-dept" data-dept="${esc(g.key)}">${esc(g.key)}<span class="sr-only">的預算</span></button>`;
+    $('#budget-list').innerHTML = `<div class="dt-wrap hidden md:block"><table class="dt">
+        <caption class="sr-only">各部門支出預算的合計，點部門名稱看那個部門</caption>
+        <thead><tr><th scope="col">部門</th><th scope="col" class="num">科目</th><th scope="col" class="num">預算</th><th scope="col" class="num">已核銷</th>
+          <th scope="col" class="num">審核中</th><th scope="col" class="num">剩餘</th><th scope="col" class="num">使用率</th></tr></thead>
+        <tbody>${groups.map((g) => `<tr><td>${btn(g, 'min-h-[32px] font-semibold')}</td><td class="num">${g.items.length}</td>
+          <td class="num">${money(sum(g.items, (b) => b.budget_amount))}</td><td class="num">${money(sum(g.items, (b) => b.used))}</td>
+          <td class="num">${money(sum(g.items, (b) => b.pending))}</td><td class="num ${over(g) ? 'font-bold text-red-800' : ''}">${money(sum(g.items, (b) => b.remaining))}</td>
+          <td>${usageBar(pct(g), over(g))}</td></tr>`).join('')}</tbody></table></div>
+      <div class="ls md:hidden">${groups.map((g) => `<div class="px-4 py-2"><div class="ls-line items-center">${btn(g, 'min-h-[44px] font-semibold')}
+          <span class="tabular-nums ${over(g) ? 'font-bold text-red-800' : ''}">剩 ${money(sum(g.items, (b) => b.remaining))}</span></div>
+          <div class="ls-line text-[15px] text-ink-2 tabular-nums"><span>預算 ${money(sum(g.items, (b) => b.budget_amount))}・已核銷 ${money(sum(g.items, (b) => b.used))}${
+            sum(g.items, (b) => b.pending) ? `・審核中 ${money(sum(g.items, (b) => b.pending))}` : ''}</span><span>${pct(g)}%</span></div></div>`).join('')}</div>`;
+  }
+
+  const usageBar = (p, over) => `<span class="usage"><span class="usage-bar ${over ? 'over' : ''}"><span style="width:${Math.max(0, Math.min(100, p))}%"></span></span><span class="tabular-nums w-11 text-right">${p}%</span></span>`;
+  function filterItems(rows) {
+    if (A.budget.mode === 'low') return rows.filter((b) => !b.is_income && (Number(b.remaining) < 0 || (Number(b.budget_amount) > 0 && Number(b.remaining) / Number(b.budget_amount) < 0.2)));
+    if (A.budget.mode === 'used') return rows.filter((b) => Number(b.used) || Number(b.pending));
+    return rows;
+  }
+
+  // 科目餘額表：預算、已核銷、審核中、剩餘；已核銷可以點開看每一筆
+  function itemsTable(rows, { edit = false, groupByDept = false } = {}) {
     const pct = (b) => (Number(b.budget_amount) > 0 ? Math.round(((Number(b.budget_amount) - Number(b.remaining)) / Number(b.budget_amount)) * 100) : 0);
-    const usage = (b) => `<span class="usage"><span class="usage-bar ${Number(b.remaining) < 0 ? 'over' : ''}"><span style="width:${Math.max(0, Math.min(100, pct(b)))}%"></span></span><span class="tabular-nums w-11 text-right">${pct(b)}%</span></span>`;
     const remCls = (b) => (Number(b.remaining) < 0 ? 'font-bold text-red-800' : '');
-    // 有核銷或登記的科目，金額可以點開看哪天報了多少
     const hasHist = (b) => Number(b.used) || Number(b.pending);
-    const usedCell = (b) => (hasHist(b) ? `<button type="button" class="link-btn tabular-nums min-h-[32px]" data-action="budget-history" data-id="${b.id}">${money(b.used)}<span class="sr-only">，看${esc(b.name)}的核銷紀錄</span></button>` : money(b.used));
-    // 支出依部門分組，收入另外一組放最後
+    const usedCell = (b) => (hasHist(b) ? `<button type="button" class="link-btn tabular-nums min-h-[32px]" data-action="budget-history" data-id="${b.id}">${money(b.used)}<span class="sr-only">，看${esc(b.name)}的變動明細</span></button>` : money(b.used));
+    const pendCell = (b) => (Number(b.pending) ? `<span class="pend-text">${money(b.pending)}</span>` : money(0));
     const expRows = rows.filter((b) => !b.is_income);
     const incRows = rows.filter((b) => b.is_income);
-    const groups = [...groupBy(expRows, (b) => b.department).map((g) => ({ ...g, label: g.key, income: false }))];
+    const groups = groupByDept ? groupBy(expRows, (b) => b.department).map((g) => ({ ...g, label: g.key })) : (expRows.length ? [{ key: 'exp', label: '支出科目', items: expRows }] : []);
     if (incRows.length) groups.push({ key: 'income', label: '收入科目', items: incRows, income: true });
-    const cols = edit ? 8 : 7;
-    const grpRow = (g) => g.income
-      ? `<tr class="grp"><td colspan="2">收入科目・${g.items.length} 項</td><td class="num">${money(sum(g.items, (b) => b.budget_amount))}</td><td class="num">${money(sum(g.items, (b) => b.used))}</td><td class="num">${money(sum(g.items, (b) => b.pending))}</td><td colspan="${cols - 5}" class="text-ink-2 font-normal text-[14px]">預估／已入帳／登記中</td></tr>`
-      : `<tr class="grp"><td colspan="2">${esc(g.label)}・${g.items.length} 項</td><td class="num">${money(sum(g.items, (b) => b.budget_amount))}</td><td class="num">${money(sum(g.items, (b) => b.used))}</td>
-          <td class="num">${money(sum(g.items, (b) => b.pending))}</td><td class="num">${money(sum(g.items, (b) => b.remaining))}</td><td></td>${edit ? '<td></td>' : ''}</tr>`;
+    const grpRow = (g) => `<tr class="grp"><td colspan="2">${esc(g.label)}・${g.items.length} 項</td><td class="num">${money(sum(g.items, (b) => b.budget_amount))}</td>
+        <td class="num">${money(sum(g.items, (b) => b.used))}</td><td class="num">${money(sum(g.items, (b) => b.pending))}</td>
+        <td class="num">${g.income ? '' : money(sum(g.items, (b) => b.remaining))}</td><td></td>${edit ? '<td></td>' : ''}</tr>`;
     const itemRow = (b) => `<tr>
         <td class="code">${esc(b.category_code)}</td><td>${esc(b.name)}</td>
-        <td class="num">${money(b.budget_amount)}</td><td class="num">${usedCell(b)}</td><td class="num">${money(b.pending)}</td>
-        <td class="num ${remCls(b)}">${b.is_income ? '' : money(b.remaining)}</td><td>${b.is_income ? '' : usage(b)}</td>
+        <td class="num">${money(b.budget_amount)}</td><td class="num">${usedCell(b)}</td><td class="num">${pendCell(b)}</td>
+        <td class="num ${remCls(b)}">${b.is_income ? '' : money(b.remaining)}</td><td>${b.is_income ? '' : usageBar(pct(b), Number(b.remaining) < 0)}</td>
         ${edit ? `<td class="text-right"><button type="button" class="link-btn min-h-[32px] whitespace-nowrap" data-action="budget-edit" data-id="${b.id}" aria-label="編輯 ${esc(b.name)}">編輯</button></td>` : ''}</tr>`;
-    list.innerHTML = `<div class="dt-wrap hidden lg:block"><table class="dt">
-        <caption class="sr-only">預算科目，依部門分組，共 ${rows.length} 個</caption>
+    return `<div class="dt-wrap hidden lg:block"><table class="dt">
+        <caption class="sr-only">預算科目，共 ${rows.length} 個</caption>
         <thead><tr><th scope="col">代碼</th><th scope="col">科目</th><th scope="col" class="num">預算</th><th scope="col" class="num">已核銷</th><th scope="col" class="num">審核中</th>
           <th scope="col" class="num">剩餘</th><th scope="col" class="num">使用率</th>${edit ? '<th scope="col"><span class="sr-only">操作</span></th>' : ''}</tr></thead>
         <tbody>${groups.map((g) => grpRow(g) + g.items.map(itemRow).join('')).join('')}</tbody></table></div>
       <div class="ls lg:hidden">${groups.map((g) => `<div class="ls-grp"><span>${esc(g.label)}・${g.items.length} 項</span><span class="tabular-nums">${g.income ? '' : `剩 ${money(sum(g.items, (b) => b.remaining))}`}</span></div>${
         g.items.map((b) => `<div class="px-4 py-2"><div class="ls-line items-center"><span class="min-w-0"><span class="text-ink-2 tabular-nums">${esc(b.category_code)}</span>　${esc(b.name)}</span>
-          <span class="flex gap-3 shrink-0">${hasHist(b) ? `<button type="button" class="link-btn min-h-[44px] whitespace-nowrap" data-action="budget-history" data-id="${b.id}" aria-label="${esc(b.name)}的核銷紀錄">紀錄</button>` : ''}${
+          <span class="flex gap-3 shrink-0">${hasHist(b) ? `<button type="button" class="link-btn min-h-[44px] whitespace-nowrap" data-action="budget-history" data-id="${b.id}" aria-label="${esc(b.name)}的變動明細">明細</button>` : ''}${
             edit ? `<button type="button" class="link-btn min-h-[44px] whitespace-nowrap" data-action="budget-edit" data-id="${b.id}" aria-label="編輯 ${esc(b.name)}">編輯</button>` : ''}</span></div>
-          <div class="ls-line text-[15px]"><span class="text-ink-2 tabular-nums min-w-0">${b.is_income ? `預估 ${money(b.budget_amount)}・已入帳 ${money(b.used)}` : `預算 ${money(b.budget_amount)}・剩 <span class="${remCls(b)}">${money(b.remaining)}</span>`}</span>${b.is_income ? '' : usage(b)}</div></div>`).join('')}`).join('')}</div>`;
+          <div class="ls-line text-[15px]"><span class="text-ink-2 tabular-nums min-w-0">${b.is_income ? `預估 ${money(b.budget_amount)}・已入帳 ${money(b.used)}`
+            : `預算 ${money(b.budget_amount)}・已核銷 ${money(b.used)}`}${Number(b.pending) ? `・<span class="pend-text">審核中 ${money(b.pending)}</span>` : ''}</span>${
+            b.is_income ? '' : `<span class="tabular-nums ${remCls(b)}">剩 ${money(b.remaining)}</span>`}</div></div>`).join('')}`).join('')}</div>`;
+  }
+
+  // 一個部門：上方合計、切換「科目餘額／變動明細」
+  async function drawDeptBudget(root, dept, { readOnly }) {
+    const items = (S.budget || []).filter((b) => b.department === dept);
+    const exp = items.filter((b) => !b.is_income);
+    const inc = items.filter((b) => b.is_income);
+    const view = root === 'budget' ? A.budget.view : A.deptView;
+    const segs = [
+      { label: '預算', value: money(sum(exp, (b) => b.budget_amount)), sub: `${exp.length} 個支出科目` },
+      { label: '已核銷', value: money(sum(exp, (b) => b.used)) },
+      { label: '審核中', value: money(sum(exp, (b) => b.pending)), sub: sum(exp, (b) => b.pending) ? '還沒扣，通過後才算' : '' },
+      { label: '剩餘', value: money(sum(exp, (b) => b.remaining)), sub: sum(exp, (b) => b.pending) ? `扣掉審核中；已核銷後剩 ${money(sum(exp, (b) => b.budget_amount) - sum(exp, (b) => b.used))}` : '' },
+    ];
+    if (inc.length) segs.push({ label: '預估收入', value: money(sum(inc, (b) => b.budget_amount)), sub: `已入帳 ${money(sum(inc, (b) => b.used))}` });
+    $(`#${root}-stats`).innerHTML = staticSegs(segs);
+    const tabs = $(`#${root}-views`);
+    tabs.hidden = false;
+    tabs.innerHTML = segHtml(`${root}-view`, VIEWS_BUDGET.map((t) => ({ ...t, value: t.key === 'items' ? `${items.length} 個科目` : '依日期列出' })), view, `${root}-list`);
+    const list = $(`#${root}-list`);
+    list.setAttribute('role', 'tabpanel');
+    list.setAttribute('aria-labelledby', `${root}-view-${view}`);
+    if (!items.length) { list.innerHTML = emptyHtml('這個部門在這個預算期沒有科目。'); return; }
+    if (view === 'items') {
+      const s = root === 'budget' ? clean(A.budget.search).toLowerCase() : '';
+      const rows = filterItems(items.filter((b) => !s || b.name.toLowerCase().includes(s) || b.category_code.toLowerCase().includes(s)));
+      list.innerHTML = rows.length ? itemsTable(rows, { edit: !readOnly && perm('budget') }) : emptyHtml('沒有符合的科目。');
+      return;
+    }
+    list.innerHTML = loadingHtml;
+    let act;
+    try { act = await loadActivity(dept); } catch (e) { list.innerHTML = `<p class="notice-error">${esc(errText(e))}</p>`; return; }
+    if ((root === 'budget' ? A.budget.dept : dept) !== dept || (root === 'budget' ? A.budget.view : A.deptView) !== 'log') return; // 載入時已經切走
+    const canEdit = !readOnly && perm('budget');
+    const ex = activityRows(act, (x) => !x.is_income);
+    let html = timelineHtml({
+      title: '支出', start: sum(exp, (b) => b.budget_amount), startLabel: `期初預算（預算書 ${act.period || ''}）`,
+      rows: ex.done, pend: ex.pend, canEdit, after: sum(exp, (b) => b.remaining),
+    });
+    if (inc.length) {
+      const ic = activityRows(act, (x) => x.is_income);
+      html += timelineHtml({
+        title: '收入', start: sum(inc, (b) => b.budget_amount), startLabel: '預估收入（預算書）', rows: ic.done, pend: ic.pend, canEdit, income: true,
+      });
+    }
+    list.innerHTML = html;
+  }
+
+  async function loadActivity(dept, force = false) {
+    const c = A.act[dept];
+    if (!force && c && Date.now() - c.at < 120000) return c.data;
+    const data = await rpc('rb_dept_activity', { p_department: dept });
+    A.act[dept] = { at: Date.now(), data };
+    return data;
+  }
+
+  // 報帳（已核銷／審核中）、對帳 Excel、手動補登，排成一條時間線；對帳 Excel 和系統報帳重複的那筆不算
+  function activityRows(act, keep) {
+    const done = [];
+    const pend = [];
+    for (const r of act.records || []) {
+      if (!keep(r)) continue;
+      const row = { date: r.date, code: r.code, name: r.name, src: 'rec', key: r.id, id: r.id, status: r.status,
+        who: `${r.submitter}${r.payee && r.payee !== r.submitter ? `（領：${r.payee}）` : ''}`,
+        amount: Number(r.status === 'done' ? (r.actual ?? r.amount) : r.amount) };
+      (r.status === 'done' ? done : pend).push(row);
+    }
+    for (const l of act.ledger || []) {
+      if (!keep(l) || l.dup) continue;
+      done.push({ date: l.date, code: l.code, name: l.name, src: l.source, key: `L${String(l.id).padStart(9, '0')}`, ledgerId: l.id, note: l.note, by: l.by, amount: Number(l.amount) });
+    }
+    const order = (a, b) => String(a.date).localeCompare(String(b.date)) || String(a.key).localeCompare(String(b.key));
+    return { done: done.sort(order), pend: pend.sort(order) };
+  }
+  const srcHtml = (x) => (x.src === 'rec' ? `系統報帳・${esc(x.who)}<span class="text-ink-2">・${esc(x.id)}</span>`
+    : x.src === 'manual' ? `補登・${esc(x.note || '')}${x.by ? `<span class="text-ink-2">（${esc(x.by)}）</span>` : ''}` : '對帳 Excel');
+  const signed = (amt, income) => (income ? money(amt) : amt >= 0 ? `−${money(amt)}` : `+${money(-amt)}`);
+
+  // 期初金額 → 每一筆已核銷（支出扣掉、收入累加）→ 目前；審核中的另外列，換顏色
+  function timelineHtml({ title, start, startLabel, rows, pend, canEdit, income = false, showItem = true, after = null }) {
+    let run = income ? 0 : start;
+    const lines = rows.map((x) => { run = income ? run + x.amount : run - x.amount; return { ...x, run }; });
+    const now = run;
+    const pendSum = sum(pend);
+    const item = (x) => (showItem ? `<span class="tabular-nums text-ink-2">${esc(x.code)}</span> ${esc(x.name)}` : '');
+    const del = (x) => (canEdit && x.src === 'manual' ? `<button type="button" class="link-btn min-h-[32px] whitespace-nowrap" data-action="ledger-del" data-id="${x.ledgerId}" aria-label="刪除 ${esc(fmtDay(x.date))} 的補登">刪除</button>` : '');
+    const cols = (showItem ? 5 : 4) + (canEdit ? 1 : 0);
+    const label = income ? '累計入帳' : '餘額';
+    const after2 = after ?? (income ? now + pendSum : now - pendSum);
+    const head = `<h2 class="text-lg font-bold mt-2">${esc(title)}的變動明細<span class="text-[15px] font-normal text-ink-2">・已核銷 ${rows.length} 筆${pend.length ? `・審核中 ${pend.length} 筆` : ''}</span></h2>`;
+    const table = `<div class="dt-wrap hidden lg:block"><table class="dt">
+        <caption class="sr-only">${esc(title)}：從${esc(startLabel)}開始，依日期列出每一筆和${label}</caption>
+        <thead><tr><th scope="col">日期</th>${showItem ? '<th scope="col">科目</th>' : ''}<th scope="col">說明</th><th scope="col" class="num">金額</th><th scope="col" class="num">${label}</th>${canEdit ? '<th scope="col"><span class="sr-only">操作</span></th>' : ''}</tr></thead>
+        <tbody>
+          <tr class="grp"><td colspan="${showItem ? 3 : 2}">${esc(startLabel)}</td><td class="num">${money(start)}</td><td class="num">${money(income ? 0 : start)}</td>${canEdit ? '<td></td>' : ''}</tr>
+          ${lines.length ? lines.map((x) => `<tr><td class="tabular-nums whitespace-nowrap">${esc(fmtDay(x.date))}</td>${showItem ? `<td>${item(x)}</td>` : ''}<td>${srcHtml(x)}</td>
+            <td class="num">${signed(x.amount, income)}</td><td class="num ${!income && x.run < 0 ? 'font-bold text-red-800' : ''}">${money(x.run)}</td>${canEdit ? `<td class="text-right">${del(x)}</td>` : ''}</tr>`).join('')
+            : `<tr><td colspan="${cols}" class="text-ink-2">還沒有已核銷的紀錄。</td></tr>`}
+          <tr class="grp"><td colspan="${showItem ? 4 : 3}">${income ? '目前已入帳' : '目前剩餘（已核銷後）'}</td><td class="num">${money(now)}</td>${canEdit ? '<td></td>' : ''}</tr>
+          ${pend.length ? `<tr class="pend-head"><td colspan="${cols}">審核中・還沒${income ? '入帳' : '扣'}，通過並完成後才算（${pend.length} 筆，${money(pendSum)}）</td></tr>
+            ${pend.map((x) => `<tr class="pend-row"><td class="tabular-nums whitespace-nowrap">${esc(fmtDay(x.date))}</td>${showItem ? `<td>${item(x)}</td>` : ''}<td>${srcHtml(x)}・${st(x.status)}</td>
+              <td class="num">${signed(x.amount, income)}</td><td class="num"></td>${canEdit ? '<td></td>' : ''}</tr>`).join('')}
+            <tr class="pend-head"><td colspan="${showItem ? 4 : 3}">${income ? '全部入帳後' : '全部通過後剩'}</td><td class="num">${money(after2)}</td>${canEdit ? '<td></td>' : ''}</tr>` : ''}
+        </tbody></table></div>`;
+    const mob = `<div class="ls lg:hidden">
+        <div class="ls-grp"><span>${esc(startLabel)}</span><span class="tabular-nums">${money(start)}</span></div>
+        ${lines.length ? lines.map((x) => `<div class="px-4 py-2"><div class="ls-line"><span class="tabular-nums">${esc(fmtDay(x.date))}</span><span class="tabular-nums font-semibold">${signed(x.amount, income)}</span></div>
+          <div class="ls-line text-[15px]"><span class="min-w-0">${showItem ? `${item(x)}<br>` : ''}<span class="text-ink-2">${srcHtml(x)}</span></span><span class="tabular-nums text-ink-2 whitespace-nowrap">${label} ${money(x.run)}</span></div>
+          ${del(x) ? `<div class="text-right">${del(x).replace('min-h-[32px]', 'min-h-[44px]')}</div>` : ''}</div>`).join('') : '<p class="px-4 py-3 text-ink-2">還沒有已核銷的紀錄。</p>'}
+        <div class="ls-grp"><span>${income ? '目前已入帳' : '目前剩餘（已核銷後）'}</span><span class="tabular-nums">${money(now)}</span></div>
+        ${pend.length ? `<div class="pend-block"><p class="px-4 pt-3 pb-1 font-semibold">審核中・還沒${income ? '入帳' : '扣'}（${pend.length} 筆，${money(pendSum)}）</p>
+          ${pend.map((x) => `<div class="px-4 py-2"><div class="ls-line"><span class="tabular-nums">${esc(fmtDay(x.date))}</span><span class="tabular-nums font-semibold">${signed(x.amount, income)}</span></div>
+            <div class="text-[15px]">${showItem ? `${item(x)}<br>` : ''}${srcHtml(x)}・${st(x.status)}</div></div>`).join('')}
+          <p class="px-4 pb-3 pt-1 font-semibold tabular-nums">${income ? '全部入帳後' : '全部通過後剩'} ${money(after2)}</p></div>` : ''}
+      </div>`;
+    return `<section class="space-y-2">${head}${table}${mob}</section>`;
+  }
+
+  // 科目的變動明細（點已核銷金額）：期初預算 → 每一筆 → 餘額；審核中的另外列
+  async function budgetHistory(el) {
+    const b = RB.budgetById(el.dataset.id);
+    if (!b) return;
+    let act;
+    try { act = await loadActivity(b.department); } catch (e) { toast(errText(e), 'error'); return; }
+    const { done, pend } = activityRows(act, (x) => x.code === b.category_code);
+    const canEdit = A.current === 'budget' && !$('#view-admin-budget').hidden && perm('budget');
+    await modal({
+      title: `${b.category_code}　${b.name}`,
+      size: 'wide',
+      body: `<p class="text-ink-2 tabular-nums">${esc(b.department)}・${b.is_income ? `預估 ${money(b.budget_amount)}・已入帳 ${money(b.used)}`
+        : `預算 ${money(b.budget_amount)}・已核銷 ${money(b.used)}・<span class="pend-text">審核中 ${money(b.pending)}</span>・剩 ${money(b.remaining)}`}</p>
+        ${timelineHtml({ title: b.is_income ? '收入' : '支出', start: Number(b.budget_amount), startLabel: b.is_income ? '預估收入（預算書）' : '期初預算（預算書）',
+          rows: done, pend, canEdit, income: b.is_income, showItem: false, after: b.is_income ? null : Number(b.remaining) })}`,
+      submitLabel: '', cancelLabel: '關閉',
+    });
+  }
+
+  // 手動補登：沒走報帳系統的支出或收入（例如直接匯款、現場收入）
+  async function ledgerAdd() {
+    const depts = RB.budgetDepts();
+    const cur = depts.includes(A.budget.dept) ? A.budget.dept : '';
+    const opts = (d) => {
+      const items = (S.budget || []).filter((b) => b.department === d);
+      const grp = (label, list) => (list.length ? `<optgroup label="${label}">${list.map((b) => `<option value="${esc(b.category_code)}">${esc(b.category_code)}　${esc(b.name)}</option>`).join('')}</optgroup>` : '');
+      return `<option value="">請選擇科目</option>${grp('支出科目', items.filter((b) => !b.is_income))}${grp('收入科目', items.filter((b) => b.is_income))}`;
+    };
+    const today = taipeiToday();
+    const ok = await modal({
+      title: '補登支出／收入',
+      body: `<p class="text-ink-2">沒有走報帳系統的入帳（例如直接匯款、現場收入）補登在這裡，會算進已核銷和剩餘，也會出現在變動明細。</p>
+        <div class="grid sm:grid-cols-2 gap-3">
+          <div><label class="label" for="lg-dept">部門</label><select class="input" id="lg-dept" autocomplete="off"><option value="">請選擇部門</option>${
+            depts.map((d) => `<option ${d === cur ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
+          <div><label class="label" for="lg-code">科目</label><select class="input" id="lg-code" autocomplete="off">${cur ? opts(cur) : '<option value="">先選部門</option>'}</select></div>
+          <div><label class="label" for="lg-date">入帳日期</label><input class="input" id="lg-date" type="date" value="${today}" max="${today}" autocomplete="off"></div>
+          <div><label class="label" for="lg-amount">金額（元）</label><input class="input tabular-nums" id="lg-amount" inputmode="numeric" autocomplete="off" aria-describedby="lg-amount-hint">
+            <p class="hint" id="lg-amount-hint">退回的錢填負數，例如 -200</p></div>
+        </div>
+        <div><label class="label" for="lg-note">說明</label><input class="input" id="lg-note" maxlength="100" placeholder="例如：匯款付場地費" autocomplete="off"></div>`,
+      submitLabel: '補登',
+      onOpen: () => $('#lg-dept').addEventListener('change', (e) => { $('#lg-code').innerHTML = e.target.value ? opts(e.target.value) : '<option value="">先選部門</option>'; }),
+      onSubmit: async () => {
+        const code = $('#lg-code').value;
+        const date = $('#lg-date').value;
+        const raw = String($('#lg-amount').value || '').normalize('NFKC').replace(/[\s,]/g, '').replace(/^[−–]/, '-');
+        const amount = /^-?\d{1,8}$/.test(raw) ? Number(raw) : NaN;
+        const note = clean($('#lg-note').value);
+        const errs = [];
+        if (!$('#lg-dept').value) errs.push([$('#lg-dept'), '請選擇部門']);
+        else if (!code) errs.push([$('#lg-code'), '請選擇科目']);
+        if (!date) errs.push([$('#lg-date'), '請填入帳日期']);
+        else if (date > today) errs.push([$('#lg-date'), '入帳日期不能是未來的日子']);
+        if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > 10000000) errs.push([$('#lg-amount'), '請填金額（整數，不能是 0；退回的錢填負數）']);
+        if (!note) errs.push([$('#lg-note'), '請寫說明']);
+        else if (/[<>]/.test(note)) errs.push([$('#lg-note'), '說明不能包含 < 或 >']);
+        if (!showErrors(errs)) return false;
+        await rpc('rb_ledger_add', { p_code: code, p_date: date, p_amount: amount, p_note: note });
+        A.budget.lastAdd = { dept: $('#lg-dept').value, amount, code };
+        return true;
+      },
+    });
+    if (!ok) return;
+    const { dept, amount, code } = A.budget.lastAdd;
+    delete A.act[dept];
+    toast(`已補登 ${dept} ${code} ${money(amount)}`);
+    await RB.ensureBudget(true);
+    if (!A.budget.dept || A.budget.dept === dept) { A.budget.dept = dept; A.budget.view = 'log'; }
+    drawBudget();
+  }
+
+  async function ledgerDel(el) {
+    const id = Number(el.dataset.id);
+    const hit = Object.entries(A.act).map(([d, c]) => [d, (c.data.ledger || []).find((l) => l.id === id)]).find(([, l]) => l);
+    if (!hit) return;
+    const [dept, l] = hit;
+    const ok = await modal({
+      title: '刪除這筆補登？',
+      body: `<p>${esc(fmtDay(l.date))}・${esc(l.code)} ${esc(l.name)}・${money(l.amount)}</p><p class="text-ink-2">${esc(l.note || '')}</p>
+        <p>刪除後會從已核銷和變動明細拿掉，操作紀錄會留下這筆。</p>`,
+      submitLabel: '刪除', submitKind: 'danger',
+      onSubmit: async () => { await rpc('rb_ledger_delete', { p_id: id }); return true; },
+    });
+    if (!ok) return;
+    if ($('#dlg-modal').open) $('#dlg-modal').close();
+    delete A.act[dept];
+    toast('已刪除這筆補登');
+    await RB.ensureBudget(true);
+    drawBudget();
+  }
+
+  // 部長看自己部門（唯讀）
+  async function renderDept() {
+    bindOnce();
+    const dept = S.profile?.department || '';
+    RB.showView('dept', `${dept} 預算`);
+    $('#dept-title').textContent = `${dept} 預算`;
+    $('#dept-sub').textContent = `預算期別 ${S.settings?.budget_period || '—'}・只能看，不能修改；有問題請找財務部`;
+    $('#dept-list').innerHTML = loadingHtml;
+    await RB.ensureBudget(true);
+    await drawDeptBudget('dept', dept, { readOnly: true });
   }
 
   function budgetFields(b = {}) {
@@ -1133,33 +1401,6 @@
       },
     });
     if (ok) { toast('科目已更新'); await renderBudget(); }
-  }
-
-  // 科目明細：對帳 Excel 的紀錄 + 系統裡的報帳
-  async function budgetHistory(el) {
-    const b = RB.budgetById(el.dataset.id);
-    if (!b) return;
-    const period = S.settings?.budget_period || '';
-    const [led, recs] = await Promise.all([
-      q(sb.from('rb_budget_ledger').select('entry_date,amount,note').eq('period', period).eq('category_code', b.category_code).order('entry_date')).catch(() => []),
-      q(sb.from('rb_records').select('id,reimbursement_date,payee,amount,actual_amount,status').eq('budget_item_id', b.id).in('status', ['submitted', 'approved', 'done']).order('reimbursement_date')).catch(() => []),
-    ]);
-    const rows = [
-      ...(led || []).map((x) => ({ date: x.entry_date, amount: x.amount, what: '對帳 Excel', who: '' })),
-      ...(recs || []).map((r) => ({ date: r.reimbursement_date, amount: r.status === 'done' ? (r.actual_amount ?? r.amount) : r.amount,
-        what: r.status === 'done' ? '系統・已核銷' : '系統・審核中', who: `${r.payee}（${r.id}）` })),
-    ].sort((x, y) => String(x.date).localeCompare(String(y.date)));
-    const body = rows.length ? `<ul class="rounded-xl border border-line divide-y divide-line" aria-label="${esc(b.name)}的核銷紀錄">${rows.map((x) => `
-        <li class="flex items-start justify-between gap-4 px-4 py-2.5"><span class="min-w-0"><span class="tabular-nums">${esc(fmtDay(x.date))}</span>
-          <span class="block text-[14px] text-ink-2">${esc(x.what)}${x.who ? `・${esc(x.who)}` : ''}</span></span>
-          <span class="tabular-nums font-semibold whitespace-nowrap">${money(x.amount)}</span></li>`).join('')}</ul>`
-      : '<p class="text-ink-2">還沒有紀錄。</p>';
-    await modal({
-      title: `${b.category_code}　${b.name}`,
-      body: `<p class="text-ink-2 tabular-nums">${b.is_income ? `預估 ${money(b.budget_amount)}・已入帳 ${money(b.used)}`
-        : `預算 ${money(b.budget_amount)}・已核銷 ${money(b.used)}・審核中 ${money(b.pending)}・剩 ${money(b.remaining)}`}</p>${body}`,
-      submitLabel: '', cancelLabel: '關閉',
-    });
   }
 
   // 對帳 Excel：每個部門工作表「附註」右邊，每一欄是一次報帳（上面有日期），格子裡是該科目那天報了多少
@@ -2014,7 +2255,8 @@
     bindTabs($('#user-tabs'), (key) => { A.userTab = key; drawUsers(); });
     $('#user-search').addEventListener('input', debounce((e) => { A.userSearch = e.target.value; drawUsers(); }, 200));
     $('#user-list').addEventListener('change', onUserChange);
-    $('#budget-dept').addEventListener('change', (e) => { A.budget.dept = e.target.value; drawBudget(); });
+    bindTabs($('#budget-views'), (key) => { A.budget.view = key; drawBudget(); });
+    bindTabs($('#dept-views'), (key) => { A.deptView = key; drawDeptBudget('dept', S.profile?.department || '', { readOnly: true }); });
     $('#budget-search').addEventListener('input', debounce((e) => { A.budget.search = e.target.value; drawBudget(); }, 200));
     $('#budget-filter').addEventListener('change', (e) => { A.budget.mode = e.target.value; drawBudget(); });
     bindTabs($('#mail-tabs'), (key) => { A.mailTab = key; drawMail(); });
@@ -2082,6 +2324,13 @@
     'budget-import': () => budgetImport(),
     'budget-ledger': () => budgetLedgerImport(),
     'budget-history': (el) => budgetHistory(el),
+    'budget-dept': (el) => {
+      A.budget.dept = el.dataset.dept || '';
+      drawBudget();
+      $(`#budget-tabs [data-dept="${CSS.escape(A.budget.dept)}"]`)?.focus();
+    },
+    'ledger-add': () => ledgerAdd(),
+    'ledger-del': (el) => ledgerDel(el),
     'budget-add': () => budgetAdd(),
     'budget-edit': (el) => budgetEdit(el),
     'paused-remove': (el) => pausedRemove(el),
@@ -2094,9 +2343,9 @@
     Object.assign(A, {
       records: null, users: null, emails: null, mailLeft: null, badges: {}, lastOpen: '', recTab: null, recLimit: 200,
       visible: [], selected: new Set(), filters: { search: '', date: '', dept: '', kind: '' }, dayDate: '', daySearch: '', userTab: 'pending', userSearch: '', mailTab: 'all',
-      budget: { dept: '', search: '', mode: 'all' },
+      budget: { dept: '', search: '', mode: 'all', view: 'items' }, act: {}, deptView: 'items',
     });
   }
 
-  window.RBAdmin = { render, reset, actions };
+  window.RBAdmin = { render, reset, actions, renderDept };
 })();

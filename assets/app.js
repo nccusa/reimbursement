@@ -234,11 +234,18 @@ async function withBusy(btn, fn) {
 }
 
 // 置中對話框：onSubmit 回傳 false 代表留在對話框（例如欄位有錯）
-function modal({ title, body, submitLabel = '確定', submitKind = 'primary', cancelLabel = '取消', onSubmit, onOpen, size = '' }) {
+function modal(opts) {
+  const dlg = $('#dlg-modal');
+  // 從一個對話框裡再開另一個（例如科目明細裡按「刪除」）：等前一個完全關掉再開，前一個的收尾才不會清掉新的設定
+  if (dlg.open) {
+    return new Promise((res) => {
+      dlg.addEventListener('close', () => setTimeout(() => res(modal(opts)), 0), { once: true });
+      dlg.close();
+    });
+  }
+  const { title, body, submitLabel = '確定', submitKind = 'primary', cancelLabel = '取消', onSubmit, onOpen, size = '' } = opts;
   return new Promise((resolve) => {
-    const dlg = $('#dlg-modal');
     const form = $('#modal-form');
-    if (dlg.open) dlg.close();
     form.classList.toggle('modal-wide', size === 'wide');
     let result = false;
     $('#modal-title').textContent = title;
@@ -402,6 +409,9 @@ function perm(p) {
   return (ROLE_PERMS[pr.role] || []).includes(p);
 }
 const isStaff = () => perm('view');
+// 部門主管可以看自己部門的預算（唯讀）
+const HEAD_POS = ['部長', '會長', '副會長', '議長', '主委'];
+const isHead = () => S.profile?.status === 'active' && HEAD_POS.includes(S.profile.position);
 const isAdmin = () => S.profile?.status === 'active' && S.profile?.role === 'admin';
 
 function setOnline(ok) {
@@ -532,12 +542,17 @@ function carryHtml(lines) {
 
 /* ---------------- 畫面切換 ---------------- */
 
-const VIEWS = ['loading', 'auth', 'home', 'form', 'success', 'admin-records', 'admin-day', 'admin-users', 'admin-budget', 'admin-settings', 'admin-mail', 'admin-log'];
+const VIEWS = ['loading', 'auth', 'home', 'form', 'success', 'dept', 'admin-records', 'admin-day', 'admin-users', 'admin-budget', 'admin-settings', 'admin-mail', 'admin-log'];
 
 function renderHeader(view) {
   const box = $('#header-actions');
   if (!S.session || !S.profile) { box.innerHTML = ''; return; }
   let html = '';
+  if (!isStaff() && isHead()) {
+    html += view === 'dept'
+      ? '<a class="btn-ghost btn-sm" href="#/"><span class="min-[400px]:hidden">我的</span><span class="hidden min-[400px]:inline">我的報帳</span></a>'
+      : '<a class="btn-ghost btn-sm" href="#/dept"><span class="min-[400px]:hidden">預算</span><span class="hidden min-[400px]:inline">部門預算</span></a>';
+  }
   if (isStaff()) {
     // 很窄的手機（例如 320px）用短一點的字，避免整頁被撐寬
     html += view.startsWith('admin')
@@ -588,6 +603,10 @@ async function route() {
     if (h === '/new') return await renderForm(null);
     if (h.startsWith('/edit/')) return await renderForm(decodeURIComponent(h.slice(6)));
     if (h === '/done') return renderSuccess();
+    if (h === '/dept') {
+      if (!isHead()) { location.replace('#/'); return undefined; }
+      return await window.RBAdmin.renderDept();
+    }
     if (h === '/admin/new' || h.startsWith('/admin/new?')) {
       if (!perm('onsite')) { location.replace('#/admin'); return undefined; }
       const qs = new URLSearchParams(h.split('?')[1] || '');
@@ -1694,7 +1713,7 @@ window.RB = {
   S, F, sb, api, rpc, q, $, $$, esc, money, clean, normCode, isEmail, hhmm, parseAmount, taipeiToday, addDays, dow, cutoffOf, dayCutoff,
   fmtDay, fmtTime, toMin, fromMin, kindLabel, titleOf, totalsText, loadingHtml, emptyHtml, validPositions,
   errText, toast, setFieldError, clearErrors, formAlert, showErrors, withBusy, modal, openSheet, tabsHtml, bindTabs,
-  perm, isStaff, isAdmin, showView, go, route, ensureBudget, budgetById, budgetDepts, defaultBDept, slotDays, carryList, carryHtml,
+  perm, isStaff, isHead, isAdmin, showView, go, route, ensureBudget, budgetById, budgetDepts, defaultBDept, slotDays, carryList, carryHtml,
   kickMail, loadPublic, setOnline, reducedMotion,
   DEPARTMENTS, WEEK, KINDS, KIND_NAME, STATUS, ROLE_LABEL, FINANCE_MAIL,
 };
