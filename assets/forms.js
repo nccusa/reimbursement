@@ -337,7 +337,7 @@
     window.print();
   }
 
-  async function arrange(records) {
+  async function arrange(records, opts = {}) {
     const RB = window.RB;
     const rows = printable(records).map((r) => ({ ...r }));
     if (!rows.length) { RB.toast('沒有可以列印的單（已取消、退件的不會印）', 'warn'); return false; }
@@ -389,7 +389,7 @@
     const ok = await RB.modal({
       title: '列印報帳單',
       size: 'wide',
-      body: `${warn}<p class="text-ink-2">下面就是會印出來的樣子（A4 直式）。簽名欄留白，到會辦印出來、本人簽名就可以核銷。手機可以在列印畫面選「儲存為 PDF」，到會辦再印。</p>
+      body: `${warn}${opts.intro ? `<p class="font-semibold">${esc(opts.intro)}</p>` : ''}<p class="text-ink-2">下面就是會印出來的樣子（A4 直式）。簽名欄留白，到會辦印出來、本人簽名就可以核銷。手機可以在列印畫面選「儲存為 PDF」，到會辦再印。</p>
         ${arrangeHtml}
         <div class="flex items-baseline justify-between gap-3"><h3 class="font-semibold">預覽</h3><span class="text-ink-2 text-[15px]" id="pp-count"></span></div>
         <div id="pp-pages" class="pp-pages"></div>`,
@@ -408,7 +408,7 @@
         const changes = list.filter((r) => document.getElementById(`sh-${r.id}`) && r.status !== 'done' && (r.sheet_no || 1) !== orig.get(r.id)).map((r) => ({ id: r.id, sheet: r.sheet_no || 1 }));
         if (changes.length) {
           try {
-            await RB.rpc('rb_set_sheets', { p_items: changes });
+            for (let i = 0; i < changes.length; i += 50) await RB.rpc('rb_set_sheets', { p_items: changes.slice(i, i + 50) }); // 一次最多 50 筆
             changes.forEach((c) => { const r = records.find((x) => x.id === c.id); if (r) r.sheet_no = c.sheet; });
           } catch (err) {
             RB.toast('單子印好了，但分張方式沒有存到，下次列印要重新選', 'warn');

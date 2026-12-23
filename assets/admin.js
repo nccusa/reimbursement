@@ -288,7 +288,8 @@
     const list = A.records.filter((r) => A.selected.has(r.id));
     box.hidden = false;
     box.innerHTML = `<p>已選 <strong>${list.length}</strong> 筆・<span class="tabular-nums">${totalsText(list)}</span></p>
-      <div class="flex gap-2"><button type="button" class="btn-ghost btn-sm" data-action="bulk-clear">取消選取</button>
+      <div class="flex flex-wrap gap-2"><button type="button" class="btn-ghost btn-sm" data-action="bulk-clear">取消選取</button>
+      <button type="button" class="btn-secondary btn-sm" data-action="bulk-print">列印報帳單</button>
       <button type="button" class="btn-primary btn-sm" data-action="bulk-run">${mode === 'approve' ? `這 ${list.length} 筆審核通過` : `這 ${list.length} 筆撥款／收款完成`}</button></div>`;
   }
 
@@ -421,6 +422,27 @@
     <input class="input tabular-nums" id="sh-actual" value="${esc(r.actual_amount ?? r.amount)}" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="sh-actual-hint">
     <p class="hint" id="sh-actual-hint">和申請金額不同時（例如預支沒用完、收入多收）請改成實際金額。</p></div>`;
 
+  // 列印報帳單：同一個申請人、同一個報帳日、還沒取消或退件的單（和「當日」每個人旁邊的列印一樣）
+  const PRINTABLE = ['submitted', 'approved', 'done'];
+  const printGroup = (r) => (A.records || []).filter((x) => x.submitter_id === r.submitter_id && x.reimbursement_date === r.reimbursement_date && PRINTABLE.includes(x.status));
+  function recPrint(el) {
+    const r = getRec(el.dataset.id);
+    if (!r) return;
+    const list = printGroup(r);
+    return window.RBForms.arrange(list, { intro: `${r.submitter_name}・${fmtDay(r.reimbursement_date, true)}・${list.length} 筆` });
+  }
+  function dayPrintAll() {
+    const list = A.records.filter((r) => r.reimbursement_date === A.dayDate && PRINTABLE.includes(r.status));
+    if (!list.length) { toast('這天沒有可以列印的報帳單（已取消、退件的不會印）', 'warn'); return; }
+    const people = new Set(list.map((r) => r.submitter_id)).size;
+    return window.RBForms.arrange(list, { intro: `${fmtDay(A.dayDate, true)}・${people} 人・${list.length} 筆，全部印出來` });
+  }
+  function bulkPrint() {
+    const list = A.records.filter((r) => A.selected.has(r.id));
+    if (!list.length) return;
+    return window.RBForms.arrange(list, { intro: `選取的 ${list.length} 筆` });
+  }
+
   function detailParts(r) {
     const b = RB.budgetById(r.budget_item_id);
     const kv = (rows) => `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
@@ -445,6 +467,11 @@
         ...(r.review_note ? [['審核備註', esc(r.review_note)]] : []),
       ])}
       <div><h3 class="text-[15px] font-bold text-ink-2 mb-1">處理紀錄</h3>${kv(hist)}</div>`;
+    const same = PRINTABLE.includes(r.status) ? printGroup(r) : [];   // 退件、取消、作廢的單不印
+    if (same.length) {
+      body += `<div class="flex flex-wrap items-center gap-x-3 gap-y-1"><button type="button" class="btn-secondary btn-sm" data-action="rec-print" data-id="${esc(r.id)}">列印報帳單</button>
+        <span class="text-[14px] text-ink-2">${same.length > 1 ? `會一起印 ${esc(r.submitter_name)} 這天的 ${same.length} 筆` : '只有這一筆'}</span></div>`;
+    }
     let foot = '';
     const rid = esc(r.id);
     if (r.status === 'submitted' && perm('review')) {
@@ -2038,6 +2065,9 @@
     'quick-approve': (el) => { A.lastOpen = el.dataset.id; return simpleAction(el, () => rpc('rb_review_record', { p_id: el.dataset.id, p_action: 'approve' }), `已審核通過 ${el.dataset.id}`, { mail: false }); },
     'quick-pay': (el) => { A.lastOpen = el.dataset.id; return simpleAction(el, () => rpc('rb_pay_record', { p_id: el.dataset.id }), `${el.dataset.id} 已完成`); },
     'print-sheet': () => printSheet(),
+    'print-day-forms': () => dayPrintAll(),
+    'rec-print': (el) => recPrint(el),
+    'bulk-print': () => bulkPrint(),
     'discord-preview': (el) => discordPreview(el),
     'discord-match': (el) => discordMatch(el),
     'print-forms-group': (el) => { const ids = el.dataset.ids.split(','); return window.RBForms.arrange(A.records.filter((r) => ids.includes(r.id))); },
