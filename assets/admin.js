@@ -876,11 +876,11 @@
       || a.full_name.localeCompare(b.full_name, 'zh-Hant'));
     const empty = { pending: '沒有等待核准的帳號。', active: '沒有使用中的帳號。', disabled: '沒有停用的帳號。' }[A.userTab];
     if (!rows.length) { list.innerHTML = emptyHtml(empty); return; }
-    list.innerHTML = `<div class="dt-wrap hidden lg:block"><table class="dt">
+    list.innerHTML = `<div class="dt-wrap hidden xl:block"><table class="dt">
         <caption class="sr-only">${esc(USER_TABS.find((t) => t.key === A.userTab).label)}的帳號</caption>
         <thead><tr><th scope="col">姓名</th><th scope="col">部門職位</th><th scope="col">信箱</th><th scope="col">角色</th><th scope="col">例會授權日登記</th><th scope="col">DC 編號</th><th scope="col">日期</th><th scope="col"><span class="sr-only">動作</span></th></tr></thead>
         <tbody>${rows.map(userRow).join('')}</tbody></table></div>
-      <div class="lg:hidden space-y-3">${rows.map(userCard).join('')}</div>`;
+      <div class="xl:hidden space-y-3">${rows.map(userCard).join('')}</div>`;
   }
 
   async function onUserChange(e) {
