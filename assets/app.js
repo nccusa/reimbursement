@@ -705,6 +705,7 @@ function loginErr(error) {
   const m = error?.message || '';
   if (/invalid login credentials/i.test(m)) return '信箱或密碼不正確';
   if (/banned/i.test(m)) return `這個帳號已停用，如有疑問請寄信到 ${FINANCE_MAIL}`;
+  if (window.NccusaLoginCaptcha && window.NccusaLoginCaptcha.isError(m)) return window.NccusaLoginCaptcha.MSG;
   if (/rate limit|too many/i.test(m)) return '嘗試太多次了，請稍等幾分鐘再試';
   return errText(error);
 }
@@ -721,7 +722,10 @@ async function onLogin(e) {
   if (!showErrors(errs)) return;
   await withBusy(form.querySelector('[type=submit]'), async () => {
     setPublic($('#login-public').checked);
-    const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });
+    const cap = window.NccusaLoginCaptcha;
+    const captchaToken = cap ? await cap.token() : undefined;
+    const { data, error } = await sb.auth.signInWithPassword({ email, password: pw, options: { captchaToken } });
+    if (cap) cap.reset();
     if (error) { formAlert(form, loginErr(error)); return; }
     $('#login-password').value = '';
     S.session = data.session;
@@ -737,6 +741,7 @@ async function onLogin(e) {
 function refreshGoogleLogin() {
   const G = window.NccusaGoogleLogin;
   const o = { box: $('#login-google'), or: $('#login-google-or'), note: $('#login-google-note') };
+  if (window.NccusaLoginCaptcha) window.NccusaLoginCaptcha.mount($('#login-captcha'));
   if (!G || !o.box) return;
   if (!G.enabled(GOOGLE_CLIENT_ID, GOOGLE_PILOT)) { G.hide(o); return; }
   if ($('#login-public').checked) {

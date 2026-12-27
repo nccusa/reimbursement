@@ -310,7 +310,11 @@ async function queueStatus(id: string | null) {
 
 // ---------------- actions ----------------
 
+// 2026-12-27 會長決定：暫停信箱註冊。補上人機驗證後改成 true 就會恢復。現有帳號的登入、忘記密碼都不受影響。
+const REGISTER_OPEN: boolean = false;
+
 async function register(req: Request, body: Record<string, unknown>) {
+  if (!REGISTER_OPEN) throw new AppError("目前暫停建立新帳號。已經有帳號的請直接登入；需要新帳號請寄信到 nccusafd@gmail.com", 403);
   await rateLimit(req, "register");
   const fullName = cleanName(body.fullName);
   const email = cleanEmail(body.email);
