@@ -198,10 +198,12 @@ const enc = new TextEncoder();
 const b64 = (t: string) => b64url(enc.encode(t)).replace(/-/g, "+").replace(/_/g, "/");
 const encHeader = (t: string) => `=?UTF-8?B?${b64(t)}?=`;
 
-function buildRaw(to: string, subject: string, body: string, replyTo: string): string {
+const DEFAULT_FROM_NAME = () => env("GMAIL_FROM_NAME") || "政大學生會財務部";
+
+function buildRaw(to: string, subject: string, body: string, replyTo: string, fromName = DEFAULT_FROM_NAME()): string {
   if (/[\r\n]/.test(to) || /[\r\n]/.test(subject) || /[\r\n]/.test(replyTo)) throw new Error("標頭含有換行字元");
   const lines = [
-    `From: ${encHeader(env("GMAIL_FROM_NAME") || "政大學生會財務部")} <${env("GMAIL_FROM")}>`,
+    `From: ${encHeader(fromName)} <${env("GMAIL_FROM")}>`,
     `To: <${to}>`,
     ...(replyTo ? [`Reply-To: <${replyTo}>`] : []),
     `Subject: ${encHeader(subject)}`,
@@ -225,12 +227,12 @@ function gasReady(): boolean {
 const mailReady = () => gasReady() || gmailReady();
 
 // Apps Script 網頁應用程式：POST 後 Google 會轉址到結果頁，fetch 會自動跟著轉址拿到 JSON
-async function gasSend(to: string, subject: string, body: string, replyTo: string) {
+async function gasSend(to: string, subject: string, body: string, replyTo: string, fromName = DEFAULT_FROM_NAME()) {
   if (/[\r\n]/.test(to) || /[\r\n]/.test(subject)) throw new Error("標頭含有換行字元");
   const r = await fetch(env("GAS_URL"), {
     method: "POST",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ key: env("GAS_KEY"), to, subject, body, replyTo, name: env("GMAIL_FROM_NAME") || "政大學生會財務部" }),
+    body: JSON.stringify({ key: env("GAS_KEY"), to, subject, body, replyTo, name: fromName }),
     redirect: "follow",
   });
   const text = await r.text();
@@ -243,12 +245,12 @@ async function gasSend(to: string, subject: string, body: string, replyTo: strin
   if (!d.ok) throw new Error(d.error === "forbidden" ? "GAS_AUTH:Apps Script 金鑰不符，請確認 GAS_KEY" : `Apps Script：${d.error}`);
 }
 
-type Sender = (to: string, subject: string, body: string, replyTo: string) => Promise<void>;
+type Sender = (to: string, subject: string, body: string, replyTo: string, fromName?: string) => Promise<void>;
 
 async function makeSender(): Promise<Sender> {
   if (gasReady()) return gasSend;
   const token = await gmailToken();
-  return (to, subject, body, replyTo) => gmailSend(token, to, subject, body, replyTo);
+  return (to, subject, body, replyTo, fromName) => gmailSend(token, to, subject, body, replyTo, fromName);
 }
 
 async function gmailToken(): Promise<string> {
@@ -267,11 +269,11 @@ async function gmailToken(): Promise<string> {
   return d.access_token;
 }
 
-async function gmailSend(token: string, to: string, subject: string, body: string, replyTo: string) {
+async function gmailSend(token: string, to: string, subject: string, body: string, replyTo: string, fromName?: string) {
   const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ raw: buildRaw(to, subject, body, replyTo) }),
+    body: JSON.stringify({ raw: buildRaw(to, subject, body, replyTo, fromName) }),
   });
   if (!r.ok) throw new Error(`Gmail ${r.status}: ${(await r.text()).slice(0, 300)}`);
 }
@@ -339,7 +341,7 @@ async function queueStatus(id: string | null) {
 const REGISTER_OPEN: boolean = false;
 
 async function register(req: Request, body: Record<string, unknown>) {
-  if (!REGISTER_OPEN) throw new AppError("目前暫停建立新帳號。已經有帳號的請直接登入；需要新帳號請寄信到 nccusafd@gmail.com", 403);
+  if (!REGISTER_OPEN) throw new AppError("幹部帳號不開放自行建立，請聯絡會長或你的部長開通；已經有帳號的請直接登入", 403);
   await rateLimit(req, "register");
   const fullName = cleanName(body.fullName);
   const email = cleanEmail(body.email);
@@ -455,10 +457,14 @@ async function resetRequest(req: Request, body: Record<string, unknown>) {
 
   // 驗證碼信直接寄出，不經過排程；寄信紀錄裡只留一份把驗證碼遮掉的版本
   const { data: tpl } = await db.from("rb_email_templates").select("subject, body").eq("key", "password_reset").single();
+  // 2026-12-28 會長決定：這封信以「政大學生會」寄出（帳號三個後台共用，不只報帳），回信回到學生會信箱。
+  // 部門和職位一樣（例如會長）只寫一次
+  const dept = String(prof.department ?? ""), pos = String(prof.position ?? "");
+  const who = dept === pos || pos.includes(dept) ? pos : dept.includes(pos) ? dept : `${dept} ${pos}`;
   const render = (c: string) => (tpl?.body ?? "")
-    .replaceAll("{{姓名}}", prof.full_name).replaceAll("{{部門}}", prof.department)
-    .replaceAll("{{職位}}", prof.position).replaceAll("{{驗證碼}}", c);
-  const subject = tpl?.subject ?? "[政大學生會財務部] 報帳系統密碼重設安全驗證碼";
+    .replaceAll("{{姓名}}", prof.full_name).replaceAll("{{部門職位}}", who)
+    .replaceAll("{{部門}}", dept).replaceAll("{{職位}}", pos).replaceAll("{{驗證碼}}", c);
+  const subject = tpl?.subject ?? "[政大學生會] 幹部帳號密碼重設驗證碼";
   const { data: logRow } = await db.from("rb_email_queue").insert({
     template_key: "password_reset",
     to_email: prof.email,
@@ -471,7 +477,7 @@ async function resetRequest(req: Request, body: Record<string, unknown>) {
   const logId = logRow?.id;
   try {
     const send = await makeSender();
-    await send(prof.email, subject, render(code), await financeEmail());
+    await send(prof.email, subject, render(code), "", "政大學生會");
     await db.rpc("rb_finish_email", { p_id: logId, p_ok: true, p_error: null });
   } catch (e) {
     await db.rpc("rb_finish_email", { p_id: logId, p_ok: false, p_error: String(e) });
