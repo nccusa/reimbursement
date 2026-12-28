@@ -10,7 +10,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
-const SITE_URL = "https://nccusa.tw/reimbursement/";
+const SITE_URL = "https://nccusa.github.io/reimbursement/";
 const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
   auth: { persistSession: false, autoRefreshToken: false },
 });
@@ -100,8 +100,8 @@ function cleanEmail(v: unknown): string {
 
 function checkPassword(v: unknown): string {
   const p = typeof v === "string" ? v : "";
-  // 2026-12-28 會長決定提高強度：新密碼至少 12 個字元，不能全是數字。舊密碼不受影響，照樣能登入
-  if (p.length < 12) throw new AppError("密碼至少需要 12 個字元");
+  // 2026-12-28 會長決定提高強度：新密碼至少 10 個字元，不能全是數字。舊密碼不受影響，照樣能登入
+  if (p.length < 10) throw new AppError("密碼至少需要 10 個字元");
   if (/^\d+$/.test(p)) throw new AppError("密碼不能全部是數字，請加上英文字母");
   if (p.length > 72) throw new AppError("密碼最多 72 個字元");
   return p;
@@ -335,7 +335,8 @@ async function queueStatus(id: string | null) {
 
 // ---------------- actions ----------------
 
-// 2026-12-27 會長決定：暫停信箱註冊。補上人機驗證後改成 true 就會恢復。現有帳號的登入、忘記密碼都不受影響。
+// 2026-12-27 會長決定：先關掉信箱註冊（12/27 晚上被程式灌了 14 個假帳號，這裡沒有人機驗證）。
+// 補上人機驗證後，把 REGISTER_OPEN 改成 true 就會恢復。現有帳號的登入、忘記密碼都不受影響。
 const REGISTER_OPEN: boolean = false;
 
 async function register(req: Request, body: Record<string, unknown>) {
@@ -719,7 +720,7 @@ async function adminDiscordMatch(req: Request, body: Record<string, unknown>) {
   const s = await loadSettings();
   const guild = String(s.discord_guild_id ?? "");
   if (!/^\d{15,22}$/.test(guild)) throw new AppError("還沒設定 DC 伺服器", 400);
-  const headers = { Authorization: `Bot ${token}`, "User-Agent": "NCCUSA-reimbursement (https://nccusa.tw, 1)" };
+  const headers = { Authorization: `Bot ${token}`, "User-Agent": "NCCUSA-reimbursement (https://nccusa.github.io, 1)" };
   const members: Member[] = [];
   let after = "0";
   for (let page = 0; page < 10; page++) {

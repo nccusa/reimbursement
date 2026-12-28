@@ -703,7 +703,7 @@ async function drawPositions() {
 
 // 新密碼的規則（2026-12-28 會長決定提高強度）。後端 rb-api 的 checkPassword 要一樣。舊密碼不受影響
 function pwProblem(pw) {
-  if (pw.length < 12) return '密碼至少需要 12 個字元';
+  if (pw.length < 10) return '密碼至少需要 10 個字元';
   if (pw.length > 72) return '密碼最多 72 個字元';
   if (/^\d+$/.test(pw)) return '密碼不能全部是數字，請加上英文字母';
   return '';
@@ -851,7 +851,7 @@ async function openForgot() {
       <input class="input tracking-[0.3em]" id="m-reset-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div>
       <div><label class="label" for="m-reset-pw">新密碼</label>
       <input class="input" id="m-reset-pw" type="password" autocomplete="new-password" maxlength="72" aria-describedby="m-reset-pw-hint">
-      <p class="hint" id="m-reset-pw-hint">至少 12 個字元，不能全是數字。用一句自己記得住的話最好記。</p></div>
+      <p class="hint" id="m-reset-pw-hint">至少 10 個字元，不能全是數字。用一句自己記得住的話最好記。</p></div>
       <div><label class="label" for="m-reset-pw2">再輸入一次</label>
       <input class="input" id="m-reset-pw2" type="password" autocomplete="new-password" maxlength="72"></div>`,
     submitLabel: '更新密碼',
@@ -880,7 +880,7 @@ async function openChangePassword() {
     title: '修改密碼',
     body: `<div><label class="label" for="m-pw">新密碼</label>
       <input class="input" id="m-pw" type="password" autocomplete="new-password" maxlength="72" aria-describedby="m-pw-hint">
-      <p class="hint" id="m-pw-hint">至少 12 個字元，不能全是數字，不要和其他網站相同。用一句自己記得住的話最好記。</p></div>
+      <p class="hint" id="m-pw-hint">至少 10 個字元，不能全是數字，不要和其他網站相同。用一句自己記得住的話最好記。</p></div>
       <div><label class="label" for="m-pw2">再輸入一次</label>
       <input class="input" id="m-pw2" type="password" autocomplete="new-password" maxlength="72"></div>`,
     submitLabel: '更新密碼',
