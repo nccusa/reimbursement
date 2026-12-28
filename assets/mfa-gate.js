@@ -3,6 +3,7 @@
 //   - 這個帳號沒開兩步驟驗證 → 直接通過
 //   - 有開、而且這次登入還沒驗過 6 碼 → 跳出小視窗要 6 碼，對了才放行；按「登出」就登出
 //   - 驗過一次以後，登入狀態會記住，不登出就不會再問
+//   - 2026-12-29 會長決定：用 Google 登入的不問（Google 帳號自己有兩步驟驗證）。「記住這個瀏覽器 30 天」他沒有放行，所以密碼登入每次都問。
 // 開啟和關閉在幹部入口「我的帳號」。
 // 這份檔案在三個 repo 各有一份一樣的（幹部入口 assets/、報帳 assets/、預購 preorder/assets/），改一邊要三邊一起改。
 (function () {
@@ -20,6 +21,10 @@
 #mfa-gate .ok{background:#14171C;color:#EEF0F2}#mfa-gate .ok:disabled{opacity:.6}
 #mfa-gate .out{background:#E3E6EA;color:#14171C}`;
 
+  function jwtPayload(token) {
+    try { return JSON.parse(atob(String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch (_) { return null; }
+  }
+
   function ensureCss() {
     if (document.getElementById('mfa-gate-css')) return;
     const s = document.createElement('style'); s.id = 'mfa-gate-css'; s.textContent = CSS; document.head.appendChild(s);
@@ -33,6 +38,13 @@
       aal = data;
     } catch (_) { return true; }
     if (aal.nextLevel !== 'aal2' || aal.currentLevel === 'aal2') return true;
+    // 這次登入是怎麼進來的：用 Google 登入（oauth）就不再問，Google 自己有兩步驟驗證
+    try {
+      const { data } = await sb.auth.getSession();
+      const payload = data && data.session ? jwtPayload(data.session.access_token) : null;
+      const methods = ((payload && payload.amr) || []).map((a) => a && a.method);
+      if (methods.includes('oauth')) return true;
+    } catch (_) { /* 讀不到就照常問 */ }
     let factor = null;
     try {
       const { data } = await sb.auth.mfa.listFactors();
