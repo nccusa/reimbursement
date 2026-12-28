@@ -559,6 +559,8 @@ function renderHeader(view) {
       ? '<a class="btn-ghost btn-sm" href="#/"><span class="min-[400px]:hidden">我的</span><span class="hidden min-[400px]:inline">我的報帳</span></a>'
       : '<a class="btn-ghost btn-sm" href="#/admin"><span class="min-[400px]:hidden">後台</span><span class="hidden min-[400px]:inline">財務後台</span></a>';
   }
+  // 2026-12-28 加：回幹部入口（三個後台共用登入，過去不用再登入）
+  html += '<a class="btn-ghost btn-sm" href="/admin/"><span class="min-[400px]:hidden">入口</span><span class="hidden min-[400px]:inline">幹部入口</span></a>';
   html += `<span class="hidden md:inline text-base text-ink-2 px-1">${esc(S.profile.full_name)}</span>`;
   html += '<button type="button" class="btn-secondary btn-sm" data-action="logout">登出</button>';
   box.innerHTML = html;
@@ -683,7 +685,7 @@ function renderAuth(mode = 'login') {
   }
   if (mode === 'missing') {
     $('#waiting-title').textContent = '找不到報帳資料';
-    $('#waiting-text').textContent = `這個登入帳號沒有報帳系統的資料。請先登出，第一次使用請按「建立帳號」；有問題請寄信到 ${FINANCE_MAIL}。`;
+    $('#waiting-text').textContent = `這個登入帳號還沒有幹部資料。請先登出，聯絡會長或你的部長幫你開通；報帳相關問題請寄信到 ${FINANCE_MAIL}。`;
   }
 }
 

@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/app.css?v=202612281210" />
+  <link rel="stylesheet" href="assets/app.css?v=202612281235" />
   <script>try{var t=new URLSearchParams(location.search).get('theme')||localStorage.getItem('rb-theme');if(t&&/^(navy|green|lime|dark)$/.test(t)){document.documentElement.dataset.theme=t;localStorage.setItem('rb-theme',t);}}catch(e){}</script>
 </head>
 <body class="min-h-screen flex flex-col font-sans antialiased">
@@ -82,15 +82,15 @@
               </form>
               <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
                 <button type="button" class="link-btn" data-action="open-forgot">忘記密碼？</button>
-                <button type="button" class="link-btn" data-action="show-register">第一次使用？建立帳號</button>
+                <button type="button" class="link-btn" data-action="show-register">還沒有幹部帳號？</button>
               </div>
             </div>
 
             <!-- 註冊 -->
             <div id="auth-register" hidden>
-              <h2 class="text-xl font-bold mb-1">建立報帳帳號</h2>
+              <h2 class="text-xl font-bold mb-1">建立幹部帳號</h2>
               <!-- 2026-12-27 會長決定暫停註冊。重新開放：把這段換回「送出後由財務部核准，核准後會寄信通知你。」、拿掉表單的 hidden，後端 rb-api 的 REGISTER_OPEN 也要改 -->
-              <p class="text-base text-ink-2 mb-4">目前暫停建立新帳號。已經有帳號的請直接登入；需要新帳號請寄信到 nccusafd@gmail.com。</p>
+              <p class="text-base text-ink-2 mb-4">幹部帳號由會長或部長開通，不開放自行建立。已經有帳號的請直接登入；還沒有帳號請聯絡會長或你的部長。同一組帳號可以登入報帳系統、預購後台、官網後台和幹部入口。</p>
               <form id="form-register" class="space-y-4" novalidate hidden>
                 <div>
                   <label class="label" for="reg-department">部門／單位</label>
@@ -650,12 +650,12 @@
   <div id="toast-region" class="fixed bottom-24 sm:bottom-6 right-4 left-4 sm:left-auto z-[60] flex flex-col gap-2 sm:w-[420px]" role="status" aria-live="polite"></div>
   <div id="print-area"></div>
 
-  <script src="assets/vendor/supabase.js?v=202612281210"></script>
-  <script src="assets/google-login.js?v=202612281210"></script>
-  <script src="assets/login-captcha.js?v=202612281210"></script>
-  <script src="assets/app.js?v=202612281210"></script>
-  <script src="assets/forms.js?v=202612281210"></script>
-  <script src="assets/xlsx-lite.js?v=202612281210"></script>
-  <script src="assets/admin.js?v=202612281210"></script>
+  <script src="assets/vendor/supabase.js?v=202612281235"></script>
+  <script src="assets/google-login.js?v=202612281235"></script>
+  <script src="assets/login-captcha.js?v=202612281235"></script>
+  <script src="assets/app.js?v=202612281235"></script>
+  <script src="assets/forms.js?v=202612281235"></script>
+  <script src="assets/xlsx-lite.js?v=202612281235"></script>
+  <script src="assets/admin.js?v=202612281235"></script>
 </body>
 </html>
