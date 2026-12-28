@@ -982,13 +982,13 @@
     const ok = await modal({
       title: `幫 ${u.full_name} 重設密碼`,
       body: `<p class="text-ink-2">通常請對方用登入頁的「忘記密碼？」自己重設。收不到信時才用這裡，設好後請當面或私訊告訴他，並請他登入後到「我的報帳」修改密碼。</p>
-        <div><label class="label" for="m-admin-pw">新密碼</label><input class="input" id="m-admin-pw" type="password" autocomplete="new-password" maxlength="72"><p class="hint">至少 8 個字元。</p></div>
+        <div><label class="label" for="m-admin-pw">新密碼</label><input class="input" id="m-admin-pw" type="password" autocomplete="new-password" maxlength="72"><p class="hint">至少 12 個字元，不能全是數字。</p></div>
         <div><label class="label" for="m-admin-pw2">再輸入一次</label><input class="input" id="m-admin-pw2" type="password" autocomplete="new-password" maxlength="72"></div>`,
       submitLabel: '設定新密碼',
       onSubmit: async () => {
         const pw = $('#m-admin-pw').value;
         const errs = [];
-        if (pw.length < 8 || pw.length > 72) errs.push([$('#m-admin-pw'), '密碼需要 8～72 個字元']);
+        if (pwProblem(pw)) errs.push([$('#m-admin-pw'), pwProblem(pw)]);
         else if (pw !== $('#m-admin-pw2').value) errs.push([$('#m-admin-pw2'), '兩次輸入的密碼不一樣']);
         if (!showErrors(errs)) return false;
         await api('admin-set-password', { userId: u.id, newPassword: pw });

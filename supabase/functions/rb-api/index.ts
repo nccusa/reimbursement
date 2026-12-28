@@ -100,7 +100,9 @@ function cleanEmail(v: unknown): string {
 
 function checkPassword(v: unknown): string {
   const p = typeof v === "string" ? v : "";
-  if (p.length < 8) throw new AppError("密碼至少需要 8 個字元");
+  // 2026-12-28 會長決定提高強度：新密碼至少 12 個字元，不能全是數字。舊密碼不受影響，照樣能登入
+  if (p.length < 12) throw new AppError("密碼至少需要 12 個字元");
+  if (/^\d+$/.test(p)) throw new AppError("密碼不能全部是數字，請加上英文字母");
   if (p.length > 72) throw new AppError("密碼最多 72 個字元");
   return p;
 }
@@ -120,9 +122,32 @@ function hhmm(t: string): string {
 
 function clientIp(req: Request): string {
   const cf = req.headers.get("cf-connecting-ip");
-  if (cf) return cf.trim();
-  const xff = req.headers.get("x-forwarded-for") ?? "";
-  return xff.split(",")[0].trim() || "unknown";
+  // 只信 Cloudflare 給的位址。x-forwarded-for 可以自己亂填，拿來算次數會被繞過（2026-12-28 拿掉）
+  return cf?.trim() || "unknown";
+}
+
+// 人機驗證（Cloudflare Turnstile，和登入頁同一組）。沒通過就丟錯，不往下做。
+async function requireHuman(req: Request, token: unknown) {
+  const HELP = "人機驗證沒有通過，請重新整理頁面再試一次。還是不行的話，換 Chrome 或 Safari，或改用 Google 登入";
+  const t = typeof token === "string" ? token.trim() : "";
+  if (!t || t.length > 4096) throw new AppError(HELP, 400);
+  const secret = (Deno.env.get("TURNSTILE_SECRET") ?? "").trim();
+  if (!secret) throw new AppError("目前無法寄出驗證碼，請直接聯繫財務部協助重設密碼", 503);
+  let v: { success?: boolean; hostname?: string } | null = null;
+  try {
+    const form = new FormData();
+    form.append("secret", secret);
+    form.append("response", t);
+    const ip = req.headers.get("cf-connecting-ip");
+    if (ip) form.append("remoteip", ip.trim());
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST", body: form, signal: AbortSignal.timeout(8000),
+    });
+    v = await res.json();
+  } catch (_) {
+    throw new AppError("人機驗證暫時沒有回應，請過幾分鐘再試", 503);
+  }
+  if (!v?.success || v.hostname !== "nccusa.tw") throw new AppError(HELP, 400);
 }
 
 async function rateLimit(req: Request, kind: string) {
@@ -405,6 +430,7 @@ async function adminSummary(req: Request) {
 
 async function resetRequest(req: Request, body: Record<string, unknown>) {
   await rateLimit(req, "reset-request");
+  await requireHuman(req, body.captchaToken);   // 2026-12-28 加的：擋掉用程式一直觸發寄信
   const email = cleanEmail(body.email);
   const generic = { ok: true, message: "若此信箱已註冊，驗證碼已寄出，請到信箱查收（15 分鐘內有效）。" };
   const { data: prof } = await db.from("rb_profiles").select("*").eq("email", email).maybeSingle();
