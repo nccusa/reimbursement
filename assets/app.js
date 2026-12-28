@@ -739,7 +739,9 @@ async function onLogin(e) {
     if (cap) cap.reset();
     if (error) { formAlert(form, loginErr(error)); return; }
     $('#login-password').value = '';
-    S.session = data.session;
+    // 兩步驟驗證（2026-12-28）：有開的人要再輸入 6 碼；按登出就回登入頁
+    if (window.NccusaMfaGate && !(await window.NccusaMfaGate.check(sb))) { S.session = null; renderAuth('login'); return; }
+    S.session = (await sb.auth.getSession()).data.session;
     S.profile = null;
     S.lastActive = Date.now();
     try { await loadProfile(); } catch (err) { toast(errText(err), 'error'); }
@@ -1718,6 +1720,8 @@ async function boot() {
   const { data } = await sb.auth.getSession();
   S.session = data?.session || null;
   await pub;
+  if (S.session && window.NccusaMfaGate && !(await window.NccusaMfaGate.check(sb))) S.session = null;
+  if (S.session) S.session = (await sb.auth.getSession()).data.session;
   if (S.session) {
     try { await loadProfile(); } catch (e) { toast(errText(e), 'error'); }
   }
