@@ -35,7 +35,8 @@ const STATUS = {
   cancelled: { label: '已取消', hint: '' },
   void: { label: '已作廢', hint: '' },
 };
-const ROLE_LABEL = { member: '一般成員', accountant: '會計單位', finance: '財務部', admin: '管理員' };
+// 2026-12-28 會長決定的叫法：系統管理員、審核撥款、會計、一般成員（和幹部入口「我的帳號」一致）
+const ROLE_LABEL = { member: '一般成員', accountant: '會計', finance: '審核撥款', admin: '系統管理員' };
 const ROLE_PERMS = {
   finance: ['view', 'pay', 'onsite', 'export', 'mail'],
   accountant: ['view', 'review', 'onsite', 'export', 'mail', 'budget'],

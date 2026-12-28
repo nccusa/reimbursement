@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/app.css?v=202612281235" />
+  <link rel="stylesheet" href="assets/app.css?v=202612282100" />
   <script>try{var t=new URLSearchParams(location.search).get('theme')||localStorage.getItem('rb-theme');if(t&&/^(navy|green|lime|dark)$/.test(t)){document.documentElement.dataset.theme=t;localStorage.setItem('rb-theme',t);}}catch(e){}</script>
 </head>
 <body class="min-h-screen flex flex-col font-sans antialiased">
@@ -344,7 +344,7 @@
       <!-- ============ 後台：人員 ============ -->
       <section id="view-admin-users" hidden>
         <div class="page-head">
-          <div><h1>人員與權限</h1><p class="page-meta">離開的人請「停用」，報帳紀錄會保留</p></div>
+          <div><h1>人員與權限</h1><p class="page-meta">這裡只管報帳系統的角色。幹部是誰、新增、停用、交接，到 <a class="underline" href="/admin/">幹部入口的名冊</a> 處理，兩邊會同步；在這裡停用也會同步到名冊。報帳紀錄都會保留。</p></div>
           <div class="page-actions">
             <button type="button" class="btn-danger btn-sm" data-action="open-term-reset" id="btn-term-reset">換屆</button>
           </div>
@@ -650,12 +650,12 @@
   <div id="toast-region" class="fixed bottom-24 sm:bottom-6 right-4 left-4 sm:left-auto z-[60] flex flex-col gap-2 sm:w-[420px]" role="status" aria-live="polite"></div>
   <div id="print-area"></div>
 
-  <script src="assets/vendor/supabase.js?v=202612281235"></script>
-  <script src="assets/google-login.js?v=202612281235"></script>
-  <script src="assets/login-captcha.js?v=202612281235"></script>
-  <script src="assets/app.js?v=202612281235"></script>
-  <script src="assets/forms.js?v=202612281235"></script>
-  <script src="assets/xlsx-lite.js?v=202612281235"></script>
-  <script src="assets/admin.js?v=202612281235"></script>
+  <script src="assets/vendor/supabase.js?v=202612282100"></script>
+  <script src="assets/google-login.js?v=202612282100"></script>
+  <script src="assets/login-captcha.js?v=202612282100"></script>
+  <script src="assets/app.js?v=202612282100"></script>
+  <script src="assets/forms.js?v=202612282100"></script>
+  <script src="assets/xlsx-lite.js?v=202612282100"></script>
+  <script src="assets/admin.js?v=202612282100"></script>
 </body>
 </html>
