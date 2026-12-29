@@ -1,5 +1,5 @@
 // 政大學生會財務部報帳系統：後端 API
-// - 註冊（待財務部核准）、忘記密碼、管理員操作（核准／停用帳號、換屆、重設密碼）
+// - 忘記密碼、管理員操作（核准／停用帳號、換屆、重設密碼）。自助註冊 2026-12-29 拿掉了：幹部帳號由會長或部長在幹部入口的名冊開通（cadre-api）
 // - 寄信：信件放進佇列，用學生會 Gmail 寄出。兩種寄法擇一（Secrets 有設哪個就用哪個，Apps Script 優先）：
 //   a. Google Apps Script 寄信小幫手（google-apps-script/寄信小幫手.gs）：GAS_URL、GAS_KEY
 //   b. Gmail API（和聖誕露天電影院同一套）：GMAIL_CLIENT_ID、GMAIL_CLIENT_SECRET、GMAIL_REFRESH_TOKEN、GMAIL_FROM
@@ -38,7 +38,6 @@ const TYPO_DOMAINS = new Set([
 
 // 頻率限制（同一個網路來源；校園 Wi-Fi 共用對外 IP，上限不能太低）
 const LIMITS: Record<string, { perHour: number }> = {
-  register: { perHour: 100 },
   "reset-request": { perHour: 20 },
   "reset-confirm": { perHour: 30 },
 };
@@ -337,55 +336,9 @@ async function queueStatus(id: string | null) {
 
 // ---------------- actions ----------------
 
-// 2026-12-27 會長決定：暫停信箱註冊。補上人機驗證後改成 true 就會恢復。現有帳號的登入、忘記密碼都不受影響。
-const REGISTER_OPEN: boolean = false;
-
-async function register(req: Request, body: Record<string, unknown>) {
-  if (!REGISTER_OPEN) throw new AppError("幹部帳號不開放自行建立，請聯絡會長或你的部長開通；已經有帳號的請直接登入", 403);
-  await rateLimit(req, "register");
-  const fullName = cleanName(body.fullName);
-  const email = cleanEmail(body.email);
-  const password = checkPassword(body.password);
-  const department = clean(body.department, 20);
-  const position = clean(body.position, 20);
-  if (!DEPARTMENTS.includes(department)) throw new AppError("請選擇部門");
-  if (!validPositions(department).includes(position)) throw new AppError("請選擇正確的職位");
-  if (body.consent !== true) throw new AppError("請先閱讀並同意個人資料蒐集告知");
-
-  const { data: created, error } = await db.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-    user_metadata: { app: "nccusa-reimbursement" },
-  });
-  if (error || !created?.user) {
-    const msg = (error?.message ?? "").toLowerCase();
-    if (msg.includes("already") || msg.includes("registered") || msg.includes("exists")) {
-      throw new AppError("這個 Email 已經註冊過了，請直接登入；忘記密碼可以用「忘記密碼？」重設");
-    }
-    if (msg.includes("password")) throw new AppError("密碼強度不足，請換一組較長的密碼");
-    throw new AppError("建立帳號失敗，請稍後再試", 500);
-  }
-
-  const { error: pErr } = await db.from("rb_profiles").insert({
-    id: created.user.id,
-    full_name: fullName,
-    email,
-    department,
-    position,
-    can_special: position === "部長",
-    status: "pending",
-    role: "member",
-    consent_at: new Date().toISOString(),
-  });
-  if (pErr) {
-    await db.auth.admin.deleteUser(created.user.id);
-    const m = pErr.message ?? "";
-    if (m.includes("名額已滿") || m.includes("部門與職位")) throw new AppError(m);
-    throw new AppError("建立帳號失敗，請稍後再試", 500);
-  }
-  await audit(created.user.id, "register", "rb_profiles", created.user.id, { name: fullName, department, position });
-  return { ok: true };
+// 自助註冊 2026-12-29 拿掉了（帳號改造第 8 步）。舊版網頁還送 register 的話，回清楚的訊息
+function registerClosed(): never {
+  throw new AppError("幹部帳號不開放自行建立，請聯絡會長或你的部長開通；已經有帳號的請直接登入", 403);
 }
 
 async function kick(req: Request) {
@@ -794,7 +747,7 @@ Deno.serve(async (req: Request) => {
   try {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     switch (clean(body.action, 40)) {
-      case "register": return json(await register(req, body));
+      case "register": return registerClosed();
       case "kick": return json(await kick(req));
       case "admin-test-email": return json(await adminTest(req));
       case "admin-summary-email": return json(await adminSummary(req));

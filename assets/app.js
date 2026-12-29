@@ -661,19 +661,12 @@ function renderAuthSchedule() {
 }
 
 function renderAuth(mode = 'login') {
-  showView('auth', mode === 'register' ? '建立帳號' : mode === 'login' ? '登入' : '帳號狀態');
+  showView('auth', mode === 'register' ? '幹部帳號' : mode === 'login' ? '登入' : '帳號狀態');
   renderAuthSchedule();
   $('#auth-login').hidden = mode !== 'login';
   $('#auth-register').hidden = mode !== 'register';
   $('#auth-waiting').hidden = !['waiting', 'missing'].includes(mode);
   if (mode === 'login') refreshGoogleLogin();
-  if (mode === 'register') {
-    const sel = $('#reg-department');
-    if (!sel.options.length) {
-      sel.innerHTML = `<option value="">請選擇</option>${DEPARTMENTS.map((d) => `<option>${esc(d)}</option>`).join('')}`;
-    }
-    $('#privacy-text').textContent = S.settings?.privacy_notice || '個人資料只用在學生會報帳業務。';
-  }
   if (mode === 'waiting') {
     const p = S.profile;
     if (p.status === 'pending') {
@@ -688,20 +681,6 @@ function renderAuth(mode = 'login') {
     $('#waiting-title').textContent = '找不到報帳資料';
     $('#waiting-text').textContent = `這個登入帳號還沒有幹部資料。請先登出，聯絡會長或你的部長幫你開通；報帳相關問題請寄信到 ${FINANCE_MAIL}。`;
   }
-}
-
-async function drawPositions() {
-  const dept = $('#reg-department').value;
-  const box = $('#reg-positions');
-  if (!dept) { box.innerHTML = '<p class="hint mt-0">先選部門</p>'; return; }
-  if (!S.taken) S.taken = await rpc('rb_taken_positions').catch(() => []);
-  box.innerHTML = validPositions(dept).map((p, i) => {
-    const lim = positionLimit(dept, p);
-    const n = (S.taken.find((t) => t.department === dept && t.position === p) || {}).taken || 0;
-    const full = lim && n >= lim;
-    return `<label class="chip"><input type="radio" class="sr-only" name="reg-position" id="reg-pos-${i}" value="${esc(p)}" ${full ? 'disabled' : ''}>${esc(p)}${
-      full ? `<span class="text-[13px] font-normal">（${lim === 1 ? '已有人' : `已滿 ${lim} 人`}）</span>` : ''}</label>`;
-  }).join('');
 }
 
 // 新密碼的規則（2026-12-28 會長決定提高強度）。後端 rb-api 的 checkPassword 要一樣。舊密碼不受影響
@@ -778,50 +757,6 @@ function refreshGoogleLogin() {
       go('#/');
     },
     onError: (msg) => formAlert($('#form-login'), msg),
-  });
-}
-
-async function onRegister(e) {
-  e.preventDefault();
-  const form = e.currentTarget;
-  clearErrors(form);
-  const dept = $('#reg-department').value;
-  const pos = form.querySelector('input[name=reg-position]:checked')?.value || '';
-  const name = clean($('#reg-fullname').value);
-  const email = $('#reg-email').value.trim().toLowerCase();
-  const pw = $('#reg-password').value;
-  const pw2 = $('#reg-password2').value;
-  const errs = [];
-  if (!dept) errs.push([$('#reg-department'), '請選擇部門／單位']);
-  if (dept && !pos) errs.push([$('#reg-positions').closest('fieldset'), '請選擇職位', form.querySelector('input[name=reg-position]:not(:disabled)')]);
-  if (!name || name.length > 30 || /[<>]/.test(name)) errs.push([$('#reg-fullname'), '請填真實姓名（1～30 字，不能包含 < 或 >）']);
-  if (!isEmail(email)) errs.push([$('#reg-email'), 'Email 格式不正確']);
-  if (pwProblem(pw)) errs.push([$('#reg-password'), pwProblem(pw)]);
-  else if (pw !== pw2) errs.push([$('#reg-password2'), '兩次輸入的密碼不一樣']);
-  if (!$('#reg-consent').checked) errs.push([$('#reg-consent'), '請先閱讀並同意個人資料蒐集告知']);
-  if (!showErrors(errs)) return;
-  await withBusy(form.querySelector('[type=submit]'), async () => {
-    try {
-      await api('register', { fullName: name, email, password: pw, department: dept, position: pos, consent: true }, false);
-    } catch (err) {
-      formAlert(form, err.message);
-      form.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
-      return;
-    }
-    S.taken = null;
-    setPublic(false);
-    const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });
-    form.reset();
-    drawPositions();
-    if (error) {
-      toast('帳號已建立，等財務部核准後就能登入');
-      renderAuth('login');
-      return;
-    }
-    S.session = data.session;
-    await loadProfile().catch(() => {});
-    toast('帳號已建立，等財務部核准');
-    go('#/');
   });
 }
 
@@ -1644,7 +1579,7 @@ const ACTIONS = {
   'draft-clear': async () => { DRAFT = null; S.dirty = false; await renderForm(null); },
   'print-forms-batch': async () => { await ensureBudget(); await window.RBForms.arrange(S.lastBatch || []); },
   'print-forms-next': async () => { await ensureBudget(); await window.RBForms.arrange(S.nextBatch || []); },
-  'show-register': () => { renderAuth('register'); $('#reg-department').focus(); },
+  'show-register': () => renderAuth('register'),
   'show-login': () => { renderAuth('login'); $('#login-email').focus(); },
   'open-forgot': () => openForgot(),
   'refresh-profile': async (el) => {
@@ -1692,8 +1627,6 @@ function bindStatic() {
   for (const d of $$('dialog')) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
   $('#form-login').addEventListener('submit', onLogin);
   $('#login-public').addEventListener('change', refreshGoogleLogin);
-  $('#form-register').addEventListener('submit', onRegister);
-  $('#reg-department').addEventListener('change', drawPositions);
   $('#form-record').addEventListener('submit', onSubmitRecord);
   $('#form-record').addEventListener('change', onFormChange);
   $('#form-record').addEventListener('input', onFormInput);

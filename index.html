@@ -86,50 +86,10 @@
               </div>
             </div>
 
-            <!-- 註冊 -->
+            <!-- 沒有帳號的說明（2026-12-29 自助註冊的表單和程式已拿掉，帳號由會長或部長在幹部入口開通） -->
             <div id="auth-register" hidden>
-              <h2 class="text-xl font-bold mb-1">建立幹部帳號</h2>
-              <!-- 2026-12-27 會長決定暫停註冊。重新開放：把這段換回「送出後由財務部核准，核准後會寄信通知你。」、拿掉表單的 hidden，後端 rb-api 的 REGISTER_OPEN 也要改 -->
+              <h2 class="text-xl font-bold mb-1">還沒有幹部帳號？</h2>
               <p class="text-base text-ink-2 mb-4">幹部帳號由會長或部長開通，不開放自行建立。已經有帳號的請直接登入；還沒有帳號請聯絡會長或你的部長。同一組帳號可以登入報帳系統、預購後台、官網後台和幹部入口。</p>
-              <form id="form-register" class="space-y-4" novalidate hidden>
-                <div>
-                  <label class="label" for="reg-department">部門／單位</label>
-                  <select class="input" id="reg-department" autocomplete="off" required></select>
-                </div>
-                <fieldset>
-                  <legend class="label">職位</legend>
-                  <div id="reg-positions" class="flex flex-wrap gap-2"><p class="hint mt-0">先選部門</p></div>
-                </fieldset>
-                <div>
-                  <label class="label" for="reg-fullname">真實姓名</label>
-                  <input class="input" id="reg-fullname" type="text" autocomplete="name" maxlength="30" required />
-                </div>
-                <div>
-                  <label class="label" for="reg-email">常用信箱</label>
-                  <input class="input" id="reg-email" type="email" autocomplete="email" inputmode="email" required aria-describedby="reg-email-hint" />
-                  <p class="hint" id="reg-email-hint">確認信和審核結果會寄到這裡；政大信箱是「學號@g.nccu.edu.tw」。</p>
-                </div>
-                <div class="grid sm:grid-cols-2 gap-4">
-                  <div>
-                    <label class="label" for="reg-password">設定密碼</label>
-                    <input class="input" id="reg-password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required aria-describedby="reg-password-hint" />
-                    <p class="hint" id="reg-password-hint">至少 10 個字元，不能全是數字，不要和其他網站相同。</p>
-                  </div>
-                  <div>
-                    <label class="label" for="reg-password2">再輸入一次</label>
-                    <input class="input" id="reg-password2" type="password" autocomplete="new-password" minlength="10" maxlength="72" required />
-                  </div>
-                </div>
-                <details class="rounded-xl border border-line bg-canvas px-4 py-3">
-                  <summary class="cursor-pointer font-semibold min-h-[44px] inline-flex items-center">個人資料蒐集告知</summary>
-                  <p id="privacy-text" class="mt-2 text-base text-ink-2 leading-relaxed"></p>
-                </details>
-                <label class="flex items-start gap-3 min-h-[44px] cursor-pointer">
-                  <input id="reg-consent" type="checkbox" class="mt-1 w-5 h-5 accent-brand" required />
-                  <span class="text-base">我已閱讀並同意上面的個人資料蒐集告知</span>
-                </label>
-                <button class="btn-primary w-full" type="submit">建立帳號</button>
-              </form>
               <div class="mt-4">
                 <button type="button" class="link-btn" data-action="show-login">已經有帳號？回到登入</button>
               </div>
@@ -654,7 +614,7 @@
   <script src="assets/google-login.js?v=202612282130"></script>
   <script src="assets/login-captcha.js?v=202612282130"></script>
   <script src="assets/mfa-gate.js?v=202612290015"></script>
-  <script src="assets/app.js?v=202612282130"></script>
+  <script src="assets/app.js?v=202612291500"></script>
   <script src="assets/forms.js?v=202612282130"></script>
   <script src="assets/xlsx-lite.js?v=202612282130"></script>
   <script src="assets/admin.js?v=202612282130"></script>
