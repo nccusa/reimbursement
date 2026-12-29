@@ -5,8 +5,8 @@
  */
 'use strict';
 
-const SUPABASE_URL = 'https://elcphnjrswnclggxjlbd.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_kULscWLJwcFp4rNsN-0YVg_bp7OLCRK';
+const SUPABASE_URL = 'https://api.nccusa.tw';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzk4MzQwNjU0LCJleHAiOjE5NTYwMjA2NTR9.o-6lQnB8RXzEKNEg6-QMYl1j8wCTuNtM2txl7uJBO1Q';
 const API_URL = `${SUPABASE_URL}/functions/v1/rb-api`;
 const AUTH_KEY = 'nccusa-reimbursement-auth';
 const PUBLIC_FLAG = 'rb-public-computer';
