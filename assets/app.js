@@ -425,7 +425,7 @@ function setOnline(ok) {
 async function loadPublic() {
   try {
     const [settings, paused, extra] = await Promise.all([
-      q(sb.from('rb_settings').select('*').eq('id', 1).single()),
+      q(sb.from('rb_settings_public').select('*').eq('id', 1).single()),   // 2026-12-29 沒登入只讀公開欄位
       q(sb.from('rb_paused_dates').select('day, reason').order('day')),
       q(sb.from('rb_extra_dates').select('day, start_time, end_time, cutoff_date, open_to, reason').order('day')).catch(() => []),
     ]);
@@ -444,6 +444,8 @@ async function loadProfile() {
   const { data, error } = await sb.from('rb_profiles').select('*').eq('id', S.session.user.id).maybeSingle();
   if (error) throw new Error(errText(error));
   S.profile = data || null;
+  // 登入後才讀得到整張設定（財務部信箱、寄信上限）
+  try { const full = await q(sb.from('rb_settings').select('*').eq('id', 1).single()); if (full) S.settings = { ...(S.settings || {}), ...full }; } catch (_) { /* 沒權限就維持公開欄位 */ }
 }
 async function loadMine(force = false) {
   if (S.mine && !force) return;
