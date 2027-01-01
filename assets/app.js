@@ -130,9 +130,12 @@ function positionLimit(dept, pos) {
 
 /* ---------------- 錯誤訊息、提示、對話框 ---------------- */
 
+// 瀏覽器裡留著的登入憑證已經不能用了（過期、或簽發它的鑰匙換過）
+function staleAuth(m) { return /suitable key|wrong key|invalid jwt|jwt expired|invalid token|token is expired|signature|(jwt|token).*(expired|invalid)/i.test(m || ''); }
+
 function errText(e) {
   const m = (e && (e.message || e.error_description || e.msg)) || String(e || '');
-  if (/jwt|token/i.test(m) && /expired|invalid/i.test(m)) return '登入已失效，請重新登入';
+  if (staleAuth(m)) return '登入已失效，請重新登入';
   if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return '連不上伺服器，請檢查網路後再試';
   if (/permission denied|row-level security/i.test(m)) return '沒有權限做這個操作';
   if (/duplicate key/i.test(m)) return '資料重複，請檢查後再試';
@@ -1651,14 +1654,25 @@ function bindStatic() {
 
 async function boot() {
   bindStatic();
-  const pub = loadPublic();
-  const { data } = await sb.auth.getSession();
+  let data = null;
+  try { ({ data } = await sb.auth.getSession()); }
+  catch (e) { if (!staleAuth(e && e.message)) throw e; authStorage.removeItem(AUTH_KEY); }
   S.session = data?.session || null;
+  // 留著的登入憑證先問一次伺服器還認不認；不認（過期、鑰匙換過）就清掉，後面全部用沒登入的身分讀
+  if (S.session) {
+    const { error } = await sb.auth.getUser();
+    if (error && staleAuth(error.message)) { await logout('登入已過期，請重新登入'); S.session = null; }
+  }
+  const pub = loadPublic();
   await pub;
   if (S.session && window.NccusaMfaGate && !(await window.NccusaMfaGate.check(sb))) S.session = null;
   if (S.session) S.session = (await sb.auth.getSession()).data.session;
   if (S.session) {
-    try { await loadProfile(); } catch (e) { toast(errText(e), 'error'); }
+    try { await loadProfile(); }
+    catch (e) {
+      if (staleAuth(e && e.message)) await logout('登入已過期，請重新登入');
+      else toast(errText(e), 'error');
+    }
   }
   sb.auth.onAuthStateChange((event, session) => {
     if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') S.session = session;
